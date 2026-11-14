@@ -3,7 +3,12 @@ export {
   type ToolchainErrorCode,
   type ToolchainErrorContext,
 } from './errors.js';
-export { buildEnv, type EnvDirs } from './layout/env.js';
+export {
+  buildEnv,
+  buildUvEnv,
+  type EnvDirs,
+  type UvEnvDirs,
+} from './layout/env.js';
 export {
   backendPaths,
   cachePaths,
@@ -15,10 +20,15 @@ export { download, type DownloadOptions } from './python/download.js';
 export {
   MIN_DOWNLOAD_BYTES,
   PACKAGE_INDEX_URL,
+  PYTHON_INSTALL_MIRROR,
   PYTHON_VERSION,
-  UV_DOWNLOAD_URL,
-  UV_FILENAME,
+  SUPPORTED_TARGETS,
+  TARGETS,
+  UV_DOWNLOAD_BASE,
   UV_VERSION,
+  uvDownloadUrl,
+  type PlatformTarget,
+  type TargetKey,
 } from './python/target.js';
 export {
   extractZip,
@@ -28,3 +38,24 @@ export {
   type ZipArchive,
   type ZipEntry,
 } from './process/zip.js';
+export {
+  isReady,
+  markerMatches,
+  readReadyMarker,
+  writeReadyMarker,
+  type ReadyMarker,
+} from './python/ready.js';
+export {
+  createVenv,
+  downloadUv,
+  installPackages,
+  installPython,
+  uvArchivePath,
+  uvEnv,
+  runUv,
+  type DownloadUvOptions,
+  type RunUv,
+  type UvContext,
+  type UvResult,
+  type UvRunOptions,
+} from './python/uv.js';
