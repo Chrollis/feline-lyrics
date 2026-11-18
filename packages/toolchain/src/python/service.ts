@@ -1,6 +1,8 @@
 import { spawn } from 'node:child_process';
 import { StringDecoder } from 'node:string_decoder';
 
+import { ToolchainError } from '../errors.js';
+
 export interface ServiceMessage {
   readonly id?: number | null;
   readonly result?: unknown;
@@ -17,19 +19,39 @@ export interface ServiceOptions {
   readonly onStderr?: (chunk: string) => void;
   /** A line on stdout that is not a response we can route. */
   readonly onProtocolError?: (line: string, error: Error) => void;
+  /**
+   * The deadline for a request that does not name its own. There is no "wait
+   * forever" option on purpose: a request without a deadline is a request that
+   * can hang the caller for as long as the process lives.
+   */
+  readonly defaultTimeoutMs?: number;
+}
+
+export const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
+
+export interface ServiceRequestOptions {
+  /**
+   * Give up after this long. A timeout stops waiting, not the backend: the
+   * request may still finish server-side, which is why the caller retries a
+   * method that is safe to repeat, never one that writes.
+   */
+  readonly timeoutMs?: number;
 }
 
 export interface ServiceClient {
   request<T = unknown>(
     method: string,
     params?: Record<string, unknown>,
+    options?: ServiceRequestOptions,
   ): Promise<T>;
   close(): Promise<number | null>;
 }
 
 interface Pending {
+  readonly method: string;
   readonly resolve: (value: unknown) => void;
   readonly reject: (error: Error) => void;
+  readonly timer: NodeJS.Timeout;
 }
 
 /**
@@ -67,6 +89,19 @@ export function startService(options: ServiceOptions): ServiceClient {
     stdio: ['pipe', 'pipe', 'pipe'],
   });
 
+  // Registered before anything can exit. `close()` used to add its own listener
+  // after checking a flag, so an exit landing between the check and the
+  // registration left that promise pending forever -- the process was gone and
+  // nothing was going to call back.
+  //
+  // `error` is part of it because a failed spawn (ENOENT on a missing python.exe)
+  // emits `error` and never `exit`: waiting only for `exit` would hang the quit
+  // path on exactly the machine where the backend is broken.
+  const exited = new Promise<number | null>((resolve) => {
+    child.once('exit', (code) => resolve(code));
+    child.once('error', () => resolve(null));
+  });
+
   // One decoder per stream: a decoder holds the bytes of a half-received
   // character, so sharing it would let a partial stderr write swallow the head
   // of the next stdout line.
@@ -74,14 +109,17 @@ export function startService(options: ServiceOptions): ServiceClient {
   const stderrDecoder = new StringDecoder('utf8');
   const pending = new Map<number, Pending>();
   const emitStderr = options.onStderr;
+  const defaultTimeoutMs =
+    options.defaultTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
   const emitProtocolError = options.onProtocolError;
   let buffered = '';
   let nextId = 1;
   let closed = false;
-  let exitCode: number | null = null;
 
   const failAll = (error: Error): void => {
     for (const entry of pending.values()) {
+      clearTimeout(entry.timer);
+
       entry.reject(error);
     }
 
@@ -100,6 +138,10 @@ export function startService(options: ServiceOptions): ServiceClient {
 
     const id = message.id;
 
+    // The request is left to its own deadline: we cannot identify which one a
+    // non-numeric id belongs to, and guessing (`String(id)`) would accept a
+    // backend that breaks the protocol. The caller sees `backend/timeout`,
+    // which is at least bounded.
     if (typeof id !== 'number') {
       emitProtocolError?.(line, new Error('the line carries no numeric id'));
       return;
@@ -117,8 +159,32 @@ export function startService(options: ServiceOptions): ServiceClient {
 
     pending.delete(id);
 
-    if (message.error) {
-      entry.reject(new BackendError(message.error.code, message.error.message));
+    clearTimeout(entry.timer);
+
+    // `error: null` means "no error" -- and this branch runs inside the stdout
+    // `data` callback, where a throw is an uncaught exception that takes the
+    // whole app down, so every shape has to be checked before it is read.
+    if (message.error !== undefined && message.error !== null) {
+      const failure: unknown = message.error;
+      const { code, message: text } = (
+        typeof failure === 'object' ? failure : {}
+      ) as { code?: unknown; message?: unknown };
+
+      // The code is the contract, so a malformed one must not become a new
+      // backend code by accident. This request is identified, so it can be
+      // failed here instead of waiting out its deadline.
+      if (typeof code !== 'string' || code === '' || typeof text !== 'string') {
+        entry.reject(
+          new ToolchainError(
+            'backend/protocol',
+            'the backend answered with an error object that has no code and message',
+            { command: entry.method },
+          ),
+        );
+        return;
+      }
+
+      entry.reject(new BackendError(code, text));
     } else {
       entry.resolve(message.result);
     }
@@ -151,19 +217,35 @@ export function startService(options: ServiceOptions): ServiceClient {
     emitStderr?.(stderrDecoder.write(chunk));
   });
 
+  // A closed pipe or a process that never started is our side of the wire: the
+  // renderer still needs a code to branch on, so these are `backend/unavailable`
+  // rather than the native error the filesystem happened to produce.
   child.stdin.on('error', (error: Error) => {
     closed = true;
-    failAll(error);
+    failAll(
+      new ToolchainError(
+        'backend/unavailable',
+        `the backend stdin is closed: ${error.message}`,
+        {},
+        { cause: error },
+      ),
+    );
   });
 
   child.on('error', (error: Error) => {
     closed = true;
-    failAll(error);
+    failAll(
+      new ToolchainError(
+        'backend/unavailable',
+        `the backend process failed to start: ${error.message}`,
+        {},
+        { cause: error },
+      ),
+    );
   });
 
   child.on('exit', (code: number | null) => {
     closed = true;
-    exitCode = code;
 
     // Flush what each decoder still holds, so a diagnostic that ends inside a
     // character is shown as a replacement character instead of vanishing.
@@ -175,16 +257,27 @@ export function startService(options: ServiceOptions): ServiceClient {
       emitStderr?.(tail);
     }
 
-    failAll(new Error(`the service exited with code ${code ?? 'null'}`));
+    failAll(
+      new ToolchainError(
+        'backend/unavailable',
+        `the service exited with code ${code ?? 'null'}`,
+        code === null ? {} : { status: code },
+      ),
+    );
   });
 
   return {
     request<T = unknown>(
       method: string,
       params: Record<string, unknown> = {},
+      options: ServiceRequestOptions = {},
     ): Promise<T> {
       if (closed) {
-        return Promise.reject(new Error('the service is closed'));
+        return Promise.reject(
+          new ToolchainError('backend/unavailable', 'the service is closed', {
+            command: method,
+          }),
+        );
       }
 
       const id = nextId;
@@ -192,9 +285,29 @@ export function startService(options: ServiceOptions): ServiceClient {
       nextId += 1;
 
       return new Promise<T>((resolve, reject) => {
+        const timeoutMs = options.timeoutMs ?? defaultTimeoutMs;
+        const timer = setTimeout(() => {
+          if (!pending.delete(id)) {
+            return;
+          }
+
+          reject(
+            new ToolchainError(
+              'backend/timeout',
+              `the backend did not answer ${method} within ${timeoutMs} ms`,
+              { command: method },
+            ),
+          );
+        }, timeoutMs);
+
+        // A pending timer must not be what keeps the app alive on quit.
+        timer.unref();
+
         pending.set(id, {
+          method,
           resolve: (value) => resolve(value as T),
           reject,
+          timer,
         });
 
         child.stdin.write(`${JSON.stringify({ id, method, params })}\n`);
@@ -202,16 +315,14 @@ export function startService(options: ServiceOptions): ServiceClient {
     },
 
     close(): Promise<number | null> {
-      if (closed) {
-        return Promise.resolve(exitCode);
+      if (!closed) {
+        closed = true;
+        child.stdin.end();
       }
 
-      closed = true;
-      child.stdin.end();
-
-      return new Promise((resolve) => {
-        child.once('exit', (code) => resolve(code));
-      });
+      // `exited` already exists, so nothing can be missed between the decision to
+      // wait and the wait starting.
+      return exited;
     },
   };
 }

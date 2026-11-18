@@ -8,10 +8,38 @@ import type {
   AudioInfo,
   DecodedAudio,
   FrameBatch,
+  FrameFile,
   IpcResult,
   VideoInfo,
 } from '../preload/api.js';
-import { callBackend, pingBackend, shutdownBackend } from './backend.js';
+import { APP_ENTRY_URL, mediaUrlFor } from './app-assets.js';
+import { registerAppScheme, serveAppProtocol } from './app-protocol.js';
+import {
+  callBackend,
+  pingBackend,
+  resolvePaths,
+  shutdownBackend,
+} from './backend.js';
+
+// Before `app.whenReady()`: the scheme registry is frozen at startup.
+registerAppScheme();
+
+/** Where the built renderer lives: `out/main/../renderer`. */
+const RENDERER_ROOT = join(import.meta.dirname, '../renderer');
+
+/** The backend's job directories, exactly as it was told at launch. */
+const JOBS_ROOT = join(resolvePaths().cacheDir, 'jobs');
+
+/**
+ * The backend answers with paths; the page can only load URLs. Everything that
+ * hands a file to the renderer goes through here, so no surface has to know how
+ * a job directory becomes an origin.
+ */
+type BackendAudio = Omit<DecodedAudio, 'url'>;
+
+type BackendFrames = Omit<FrameBatch, 'frames'> & {
+  readonly frames: readonly Omit<FrameFile, 'url'>[];
+};
 
 function createWindow(): void {
   const win = new BrowserWindow({
@@ -32,15 +60,37 @@ function createWindow(): void {
     win.show();
   });
 
+  // The preload bridge is the renderer's only door to the backend, and a broken
+  // path to it fails silently: the page loads, every button throws on
+  // `undefined`. Say it once in the log instead of leaving it to the first click.
+  win.webContents.on('did-finish-load', () => {
+    void win.webContents
+      .executeJavaScript('typeof window.felyrics')
+      .then((kind: unknown) => {
+        if (kind !== 'object') {
+          console.error(
+            `the preload bridge is missing (window.felyrics is ${String(kind)})`,
+          );
+        }
+      })
+      .catch((error: unknown) => {
+        console.error('could not inspect the preload bridge', error);
+      });
+  });
+
   const rendererUrl = process.env['ELECTRON_RENDERER_URL'];
   if (rendererUrl) {
+    // `npm run dev`: Vite serves the page over http://localhost, where the
+    // `app://` policy does not apply and HMR works. Everything else loads the
+    // built page from our own origin.
     void win.loadURL(rendererUrl);
   } else {
-    void win.loadFile(join(import.meta.dirname, '../renderer/index.html'));
+    void win.loadURL(APP_ENTRY_URL);
   }
 }
 
 app.whenReady().then(() => {
+  serveAppProtocol({ rendererRoot: RENDERER_ROOT, jobsRoot: JOBS_ROOT });
   createWindow();
 
   app.on('activate', () => {
@@ -104,6 +154,13 @@ async function pickFile(kind: 'audio' | 'video'): Promise<string | null> {
   return result.canceled ? null : (result.filePaths[0] ?? null);
 }
 
+// A request that never returns is worse than one that fails: the renderer shows
+// a spinner forever with nothing to branch on. Probing and decoding audio are
+// bounded by a few seconds in practice; a still batch can legitimately take
+// minutes on a long video, so it gets its own budget.
+const BACKEND_TIMEOUT_MS = 30_000;
+const FRAMES_TIMEOUT_MS = 300_000;
+
 ipcMain.handle('ping', () => 'pong');
 
 ipcMain.handle('backend:ping', () => asResult(() => pingBackend()));
@@ -113,21 +170,47 @@ ipcMain.handle('backend:ping', () => asResult(() => pingBackend()));
 ipcMain.handle('media:pick', () => asResult(() => pickFile('audio')));
 
 ipcMain.handle('media:probe', (_event, path: unknown) =>
-  asResult(() => callBackend<AudioInfo>('media/probe', { path })),
+  asResult(() =>
+    callBackend<AudioInfo>('media/probe', { path }, BACKEND_TIMEOUT_MS),
+  ),
 );
 
 ipcMain.handle('media:decode', (_event, request: Record<string, unknown>) =>
-  asResult(() => callBackend<DecodedAudio>('media/decode', request)),
+  asResult(async () => {
+    const audio = await callBackend<BackendAudio>(
+      'media/decode',
+      request,
+      BACKEND_TIMEOUT_MS,
+    );
+
+    return { ...audio, url: mediaUrlFor(JOBS_ROOT, audio.path) };
+  }),
 );
 
 ipcMain.handle('video:pick', () => asResult(() => pickFile('video')));
 
 ipcMain.handle('video:probe', (_event, path: unknown) =>
-  asResult(() => callBackend<VideoInfo>('video/probe', { path })),
+  asResult(() =>
+    callBackend<VideoInfo>('video/probe', { path }, BACKEND_TIMEOUT_MS),
+  ),
 );
 
 ipcMain.handle('video:frames', (_event, request: Record<string, unknown>) =>
-  asResult(() => callBackend<FrameBatch>('video/frames', request)),
+  asResult(async () => {
+    const batch = await callBackend<BackendFrames>(
+      'video/frames',
+      request,
+      FRAMES_TIMEOUT_MS,
+    );
+
+    return {
+      ...batch,
+      frames: batch.frames.map((frame) => ({
+        ...frame,
+        url: mediaUrlFor(JOBS_ROOT, frame.path),
+      })),
+    };
+  }),
 );
 
 /**

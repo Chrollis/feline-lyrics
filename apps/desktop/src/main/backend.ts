@@ -15,8 +15,11 @@ import {
  * repository so the CLI and the app see the same backend; a packaged app keeps
  * its writable state under userData. Both are defaults: the settings surface is
  * meant to override them later.
+ *
+ * Exported because the `app://media` handler has to serve exactly the directory
+ * the backend was started with, and a second copy of these rules would drift.
  */
-function resolvePaths(): ToolchainPaths {
+export function resolvePaths(): ToolchainPaths {
   if (app.isPackaged) {
     const userData = app.getPath('userData');
 
@@ -86,10 +89,18 @@ async function ensureService(): Promise<ServiceClient> {
   return launching;
 }
 
+/**
+ * `ping` is the liveness check, so it has to answer faster than anything else:
+ * the button that awaits it sits on `asking...` until this settles, and the
+ * backend may be busy inside a long synchronous decode, where the queued ping
+ * waits for the whole job to finish.
+ */
+const PING_TIMEOUT_MS = 5_000;
+
 export async function pingBackend(): Promise<unknown> {
   const service = await ensureService();
 
-  return service.request('ping');
+  return service.request('ping', {}, { timeoutMs: PING_TIMEOUT_MS });
 }
 
 /**
@@ -99,15 +110,22 @@ export async function pingBackend(): Promise<unknown> {
  *
  * A failure the backend reported arrives as a `BackendError` with its `code`
  * intact, so the caller can tell "this file has no audio stream" from "the
- * process died".
+ * process died". `timeoutMs` bounds the wait, because a method that silently
+ * takes minutes (decoding a large video) would otherwise leave the renderer
+ * waiting with no way to tell it from a hang.
  */
 export async function callBackend<T>(
   method: string,
   params: Record<string, unknown> = {},
+  timeoutMs?: number,
 ): Promise<T> {
   const service = await ensureService();
 
-  return service.request<T>(method, params);
+  return service.request<T>(
+    method,
+    params,
+    timeoutMs === undefined ? {} : { timeoutMs },
+  );
 }
 
 export async function shutdownBackend(): Promise<number | null> {
