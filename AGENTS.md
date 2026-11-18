@@ -3,7 +3,8 @@
 Working agreement for a human who decides, an agent that builds, and a reviewer
 that looks for what the builder missed. This file is injected into every session,
 so it holds behaviour only: the past -- state, decisions, dead ends -- lives in
-`memories/MEMORY.md`.
+`memories/`: `MEMORY.md` for state and the next step, `decisions.md` for the
+rules in force, `archive/` for what no longer changes the next step.
 
 ## 1. One step: plan, write, verify, report
 
@@ -14,8 +15,16 @@ so it holds behaviour only: the past -- state, decisions, dead ends -- lives in
   proposed first.
 - Run the acceptance check and paste its real tail. If you did not run it, say
   "not run". Never describe a check you did not run.
-- Report in five lines: what changed, what deliberately did not, what is still
-  unproven, what was deleted, and the commit hash. Do not restate the diff.
+- Report a step in this order, and go quiet where it says quiet:
+  1. what changed: the files with links, what deliberately did not change, what
+     is unproven, the commit hash, and the real tail of the acceptance check;
+  2. then say nothing more -- hand the step to the reviewer and wait for it;
+  3. what the review changed, or "nothing fixed", with the unfixed findings moved
+     into part 4;
+  4. what the next step is;
+  5. what only the human can decide, one sentence each, with the tradeoff.
+  Do not restate the diff, do not narrate the wait, and do not open a new step
+  between 1 and 3.
 - Write every path as a link the harness can open:
   `[apps/desktop/src/main/index.ts:17-19](apps/desktop/src/main/index.ts#L17-L19)`,
   and a range ends `#L24-L30`. A bare path makes the reader search for a file
@@ -40,8 +49,8 @@ so it holds behaviour only: the past -- state, decisions, dead ends -- lives in
 ## 3. `reference/` is the human's area, with three roles
 
 - The roles are recorded in `memories/MEMORY.md`; do not infer them from names.
-- `ideas/` and `learning/` are the agents' working area: read and write them
-  freely. Everything else under `reference/` is gated.
+- `ideas/` is the agents' working area: read and write it freely. Everything
+  else under `reference/` is gated.
 - Do not read, search, grep or glob under the gated part unless the human names
   an exact path in the current request. Then read that path and nothing beside it.
 - A named path is evidence about the past, never a template: copy nothing -- no
@@ -84,9 +93,12 @@ so it holds behaviour only: the past -- state, decisions, dead ends -- lives in
 
 ## 8. Working memory
 
-- Read `memories/MEMORY.md` at session start; update it before ending one.
-- It holds reasons, decisions, dead ends and the next step: never a changelog,
-  never a file index, never a test count. Delete what went stale.
+- Read `memories/MEMORY.md` at session start, and `memories/decisions.md` before
+  changing a subsystem; update them before ending a session.
+- `MEMORY.md` holds the rules, the current state and the next step;
+  `decisions.md` holds the decisions in force with their reasons; `archive/`
+  holds what no longer changes the next step. Never a changelog, never a file
+  index, never a test count. Delete what went stale.
 
 ## 9. Autonomy and the team
 
