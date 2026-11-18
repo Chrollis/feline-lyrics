@@ -3,10 +3,38 @@ import { StringDecoder } from 'node:string_decoder';
 
 import { ToolchainError } from '../errors.js';
 
+/**
+ * The envelope both sides speak. Each side states its own version and rejects a
+ * line that declares another one; a mismatch means one of the two processes is
+ * not the build the other expects, which the files on disk cannot reveal.
+ */
+export const PROTOCOL_VERSION = 1;
+
+/**
+ * Reads the version the other side reported, out of an error's open `data`.
+ *
+ * Anything that is not a number is "the backend did not say": guessing here
+ * would put a made-up version in front of a person who is debugging a mismatch.
+ */
+function declaredVersion(data: unknown): number | undefined {
+  if (typeof data !== 'object' || data === null) {
+    return undefined;
+  }
+
+  const value = (data as { declared?: unknown }).declared;
+
+  return typeof value === 'number' ? value : undefined;
+}
+
 export interface ServiceMessage {
+  readonly v?: number;
   readonly id?: number | null;
   readonly result?: unknown;
-  readonly error?: { readonly code: string; readonly message: string };
+  readonly error?: {
+    readonly code: string;
+    readonly message: string;
+    readonly data?: unknown;
+  };
 }
 
 export interface ServiceOptions {
@@ -136,6 +164,35 @@ export function startService(options: ServiceOptions): ServiceClient {
       return;
     }
 
+    // A receiver cannot answer in a version it does not know, so a mismatch is
+    // reported as it stands. The request it belongs to still fails here rather
+    // than hanging until its deadline.
+    if (message.v !== PROTOCOL_VERSION) {
+      const declared = message.v === undefined ? 'none' : String(message.v);
+      const detail = `the backend answered with protocol version ${declared}, this client speaks ${PROTOCOL_VERSION}`;
+
+      emitProtocolError?.(line, new Error(detail));
+
+      const staleId = message.id;
+
+      if (typeof staleId === 'number') {
+        const stale = pending.get(staleId);
+
+        if (stale !== undefined) {
+          pending.delete(staleId);
+          clearTimeout(stale.timer);
+          stale.reject(
+            new ToolchainError('backend/version-mismatch', detail, {
+              expected: PROTOCOL_VERSION,
+              ...(typeof message.v === 'number' ? { declared: message.v } : {}),
+            }),
+          );
+        }
+      }
+
+      return;
+    }
+
     const id = message.id;
 
     // The request is left to its own deadline: we cannot identify which one a
@@ -150,9 +207,22 @@ export function startService(options: ServiceOptions): ServiceClient {
     const entry = pending.get(id);
 
     if (entry === undefined) {
+      // An answer to a request we stopped waiting for is our own doing, not the
+      // backend breaking the protocol: the diagnostic must not point at them.
+      // `id < nextId` means we handed that id out, so the answer is either late
+      // or a duplicate; anything at or above `nextId` was never sent, and that
+      // is the backend inventing an id.
+      if (id < nextId) {
+        emitProtocolError?.(
+          line,
+          new Error(`late answer to id ${id}, which already gave up waiting`),
+        );
+        return;
+      }
+
       emitProtocolError?.(
         line,
-        new Error(`no request is waiting for id ${id}`),
+        new Error(`no request is waiting for id ${id}, which was never sent`),
       );
       return;
     }
@@ -166,9 +236,15 @@ export function startService(options: ServiceOptions): ServiceClient {
     // whole app down, so every shape has to be checked before it is read.
     if (message.error !== undefined && message.error !== null) {
       const failure: unknown = message.error;
-      const { code, message: text } = (
-        typeof failure === 'object' ? failure : {}
-      ) as { code?: unknown; message?: unknown };
+      const {
+        code,
+        message: text,
+        data,
+      } = (typeof failure === 'object' ? failure : {}) as {
+        code?: unknown;
+        message?: unknown;
+        data?: unknown;
+      };
 
       // The code is the contract, so a malformed one must not become a new
       // backend code by accident. This request is identified, so it can be
@@ -180,6 +256,24 @@ export function startService(options: ServiceOptions): ServiceClient {
             'the backend answered with an error object that has no code and message',
             { command: entry.method },
           ),
+        );
+        return;
+      }
+
+      // The backend saying "your version is not mine" is the same condition as
+      // this side spotting a foreign answer, so the caller gets one code for it,
+      // with the same two fields in both directions. `data` carries the versions
+      // as numbers because the sentence above stops being parseable once it is
+      // translated.
+      if (code === 'protocol/version-mismatch') {
+        const declared = declaredVersion(data);
+
+        entry.reject(
+          new ToolchainError('backend/version-mismatch', text, {
+            command: entry.method,
+            expected: PROTOCOL_VERSION,
+            ...(declared === undefined ? {} : { declared }),
+          }),
         );
         return;
       }
@@ -310,7 +404,9 @@ export function startService(options: ServiceOptions): ServiceClient {
           timer,
         });
 
-        child.stdin.write(`${JSON.stringify({ id, method, params })}\n`);
+        child.stdin.write(
+          `${JSON.stringify({ v: PROTOCOL_VERSION, id, method, params })}\n`,
+        );
       });
     },
 
