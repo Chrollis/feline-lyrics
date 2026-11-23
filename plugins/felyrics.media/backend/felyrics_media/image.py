@@ -5,7 +5,7 @@ encoder is already installed, so this module does not pull in Pillow just for on
 format, and the pixels never leave numpy until they are encoded.
 
 This is the replacement for `encode_png` in the previous project's
-`services/felyrics/video.py:24-39`; the name changed because a single still image
+`felyrics_media/video.py:24-39`; the name changed because a single still image
 is not a video.
 """
 
@@ -16,7 +16,7 @@ import io
 import av
 import numpy as np
 
-from ..errors import ServiceError
+from felyrics_host.errors import ServiceError
 
 
 def encode_png(pixels: np.ndarray, *, width: int, height: int) -> bytes:
@@ -39,7 +39,7 @@ def encode_png(pixels: np.ndarray, *, width: int, height: int) -> bytes:
             output.mux(stream.encode(None))
     except av.FFmpegError as error:
         raise ServiceError(
-            "media/encode-failed",
+            "felyrics.media/encode-failed",
             f"cannot encode a {width}x{height} PNG: {error}",
         ) from error
 
@@ -49,14 +49,14 @@ def encode_png(pixels: np.ndarray, *, width: int, height: int) -> bytes:
 def _frame(pixels: np.ndarray, width: int, height: int) -> av.VideoFrame:
     if pixels.dtype != np.uint8:
         raise ServiceError(
-            "media/unsupported-format", f"pixels must be uint8, not {pixels.dtype}"
+            "felyrics.media/unsupported-format", f"pixels must be uint8, not {pixels.dtype}"
         )
 
     expected = (height, width, 3)
 
     if pixels.shape != expected:
         raise ServiceError(
-            "media/unsupported-format",
+            "felyrics.media/unsupported-format",
             f"pixels must have shape {expected}, not {pixels.shape}",
         )
 

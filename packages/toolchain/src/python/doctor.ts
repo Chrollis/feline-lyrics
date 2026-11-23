@@ -7,8 +7,6 @@ import { backendPaths, type BackendPaths } from '../layout/paths.js';
 import { PTH_FILENAME } from './pth.js';
 import { isReady, readReadyMarker } from './ready.js';
 import {
-  readRequirements,
-  REQUIREMENTS_FILENAME,
   requirementModule,
   requirementsFingerprint,
 } from './requirements.js';
@@ -37,8 +35,10 @@ export type RunBinary = (file: string, args: readonly string[]) => BinaryRun;
 
 export interface DoctorOptions {
   readonly run?: RunBinary;
-  /** Defaults to `services/requirements.txt`; tests pass a list instead. */
-  readonly requirements?: readonly string[];
+  /** Requirement lines the venv must satisfy; the caller owns where they live. */
+  readonly requirements: readonly string[];
+  /** Directories the `.pth` must name; the caller owns the checkout layout. */
+  readonly importPaths: readonly string[];
 }
 
 function runBinary(file: string, args: readonly string[]): BinaryRun {
@@ -151,7 +151,7 @@ function checkImport(backend: BackendPaths, run: RunBinary): DoctorCheck {
     };
   }
 
-  const result = run(backend.venvPython, ['-c', 'import felyrics.__main__']);
+  const result = run(backend.venvPython, ['-c', 'import felyrics_host.__main__']);
 
   if (result.error || result.status !== 0) {
     return {
@@ -161,7 +161,7 @@ function checkImport(backend: BackendPaths, run: RunBinary): DoctorCheck {
     };
   }
 
-  return { label: 'import', ok: true, detail: 'felyrics.__main__' };
+  return { label: 'import', ok: true, detail: 'felyrics_host.__main__' };
 }
 
 /**
@@ -172,13 +172,13 @@ function checkImport(backend: BackendPaths, run: RunBinary): DoctorCheck {
  */
 export async function doctor(
   toolchain: ToolchainPaths,
-  options: DoctorOptions = {},
+  options: DoctorOptions,
 ): Promise<DoctorReport> {
   const backend = backendPaths(toolchain.backendRoot);
-  const services = resolve(toolchain.servicesDir);
+  const imports = options.importPaths.map((directory) => resolve(directory));
   const run = options.run ?? runBinary;
   const checks: DoctorCheck[] = [];
-  let requirements: readonly string[] = [];
+  const requirements = options.requirements;
 
   checks.push(
     checkVersion('uv', backend.uvExe, ['--version'], UV_VERSION, run),
@@ -191,34 +191,28 @@ export async function doctor(
     ),
   );
 
-  if (options.requirements) {
-    requirements = options.requirements;
-    checks.push(checkDependencies(backend, requirements, run));
-  } else {
-    try {
-      requirements = readRequirements(toolchain.servicesDir);
-      checks.push(checkDependencies(backend, requirements, run));
-    } catch {
-      checks.push({
-        label: 'dependencies',
-        ok: false,
-        detail: `missing ${join(toolchain.servicesDir, REQUIREMENTS_FILENAME)}`,
-      });
-    }
-  }
+  checks.push(checkDependencies(backend, requirements, run));
 
   const pth = join(backend.sitePackages, PTH_FILENAME);
 
   if (!existsSync(pth)) {
     checks.push({ label: 'pth', ok: false, detail: `missing ${pth}` });
-  } else if (!readFileSync(pth, 'utf8').includes(services)) {
-    checks.push({
-      label: 'pth',
-      ok: false,
-      detail: `does not mention ${services}`,
-    });
   } else {
-    checks.push({ label: 'pth', ok: true, detail: services });
+    const lines = readFileSync(pth, 'utf8')
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter((line) => line.length > 0);
+    const missing = imports.filter((directory) => !lines.includes(directory));
+
+    if (missing.length > 0) {
+      checks.push({
+        label: 'pth',
+        ok: false,
+        detail: `does not mention ${missing.join(', ')}`,
+      });
+    } else {
+      checks.push({ label: 'pth', ok: true, detail: imports.join(', ') });
+    }
   }
 
   checks.push(checkImport(backend, run));
@@ -227,7 +221,7 @@ export async function doctor(
   const matches = await isReady(backend, {
     uv: UV_VERSION,
     python: PYTHON_VERSION,
-    services,
+    imports: imports.join('\n'),
     requirements: requirementsFingerprint(requirements),
   });
 

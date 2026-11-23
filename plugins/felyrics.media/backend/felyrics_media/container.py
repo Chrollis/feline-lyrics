@@ -12,7 +12,7 @@ from pathlib import Path
 
 import av
 
-from ..errors import ServiceError
+from felyrics_host.errors import ServiceError
 
 
 def open_container(path: str | Path) -> av.container.InputContainer:
@@ -21,7 +21,7 @@ def open_container(path: str | Path) -> av.container.InputContainer:
     try:
         return av.open(str(path))
     except (OSError, av.FFmpegError) as error:
-        raise ServiceError("media/open-failed", f"cannot open {path}: {error}") from error
+        raise ServiceError("felyrics.media/open-failed", f"cannot open {path}: {error}") from error
 
 
 def duration(opened: av.container.InputContainer) -> float:

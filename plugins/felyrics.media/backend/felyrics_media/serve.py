@@ -1,23 +1,26 @@
-"""Protocol methods for the media layer.
+"""Protocol methods for the media plugin.
 
-`media/probe` answers "what is in this file"; `media/decode` answers "give me
-those samples as a file I can play". Two methods rather than one `format`
-parameter, because a result that is sometimes a path and sometimes bytes is a
-union every client has to decode anyway -- and choosing the container is the
-backend's job, not the caller's.
+`probe` answers "what is in this file"; `decode` answers "give me those samples
+as a file I can play". Two methods rather than one `format` parameter, because a
+result that is sometimes a URL and sometimes bytes is a union every client has
+to decode anyway -- and choosing the container is the backend's job, not the
+caller's.
+
+The host calls `serve(ctx)` once; the four handlers are registered under their
+internal names. Nothing here imports a protocol loop: the host owns stdin,
+stdout and error shaping.
 """
 
 from __future__ import annotations
 
 import math
 import shutil
-import uuid
 from pathlib import Path
 from typing import Any
 
-from .. import runtime
-from ..errors import ServiceError
-from ..server import method
+from felyrics_host.ctx import KIND_FILE, BackendContext
+from felyrics_host.errors import ServiceError
+
 from . import audio, image, video
 
 # The smallest thumbnail that is still readable, and the largest still worth
@@ -25,8 +28,12 @@ from . import audio, image, video
 MIN_FRAME_WIDTH = 16
 MAX_FRAME_WIDTH = 4096
 
+# One process serves one plugin, so `serve` fixes the context once. Module-level
+# state is honest here: the alternative is threading `ctx` through every helper
+# that never needs anything but `new_job`.
+_context: BackendContext | None = None
 
-@method("media/probe")
+
 def probe(params: dict[str, Any]) -> dict[str, Any]:
     """Reads the stream parameters without decoding a single frame."""
 
@@ -41,7 +48,6 @@ def probe(params: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-@method("media/decode")
 def decode(params: dict[str, Any]) -> dict[str, Any]:
     """Decodes to the asked-for rate and layout, then writes a FLAC file."""
 
@@ -50,7 +56,7 @@ def decode(params: dict[str, Any]) -> dict[str, Any]:
         rate=_optional_positive_int(params, "rate"),
         layout=_optional_text(params, "layout"),
     )
-    directory = _new_job_dir("audio")
+    directory = _new_job("audio")
     target = directory / "audio.flac"
 
     try:
@@ -59,9 +65,9 @@ def decode(params: dict[str, Any]) -> dict[str, Any]:
         shutil.rmtree(directory, ignore_errors=True)
         raise
 
-    _keep_only("audio", directory)
+    _keep_only(directory, "audio")
     return {
-        "path": str(target),
+        "url": _context.jobUrl(directory, "audio.flac"),
         "sample_rate": decoded.sample_rate,
         "layout": decoded.layout,
         "channels": decoded.channels,
@@ -70,7 +76,6 @@ def decode(params: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-@method("video/probe")
 def video_probe(params: dict[str, Any]) -> dict[str, Any]:
     """Reads the video stream parameters without decoding a frame."""
 
@@ -85,7 +90,6 @@ def video_probe(params: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-@method("video/frames")
 def video_frames(params: dict[str, Any]) -> dict[str, Any]:
     """Decodes stills and writes each one as a PNG before decoding the next.
 
@@ -100,14 +104,14 @@ def video_frames(params: dict[str, Any]) -> dict[str, Any]:
     width = _frame_width(params)
 
     if start < 0:
-        raise ServiceError("protocol/invalid-request", "'start' must not be negative")
+        raise ServiceError("felyrics.media/bad-request", "'start' must not be negative")
 
     if step <= 0:
-        raise ServiceError("protocol/invalid-request", "'step' must be positive")
+        raise ServiceError("felyrics.media/bad-request", "'step' must be positive")
 
     if count > video.MAX_FRAMES:
         raise ServiceError(
-            "protocol/invalid-request",
+            "felyrics.media/bad-request",
             f"'count' must not exceed {video.MAX_FRAMES}",
         )
 
@@ -125,7 +129,7 @@ def video_frames(params: dict[str, Any]) -> dict[str, Any]:
             video.frames(source, start=start, step=step, count=count, width=width)
         ):
             if directory is None:
-                directory = _new_job_dir("frames")
+                directory = _new_job("frames")
 
             target = directory / f"{index + 1:04d}.png"
             image_height = int(shot.pixels.shape[0])
@@ -138,7 +142,7 @@ def video_frames(params: dict[str, Any]) -> dict[str, Any]:
                     "index": index,
                     "requested": shot.requested,
                     "at": shot.at,
-                    "path": str(target),
+                    "url": _context.jobUrl(directory, target.name),
                 }
             )
     except BaseException:
@@ -147,10 +151,10 @@ def video_frames(params: dict[str, Any]) -> dict[str, Any]:
         raise
 
     if directory is not None:
-        _keep_only("frames", directory)
+        _keep_only(directory, "frames")
 
     return {
-        "dir": str(directory) if directory is not None else "",
+        "dir": _context.jobUrl(directory, "") if directory is not None else "",
         "width": image_width,
         "height": image_height,
         "fps": info.fps,
@@ -158,12 +162,24 @@ def video_frames(params: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def serve(ctx: BackendContext) -> None:
+    """Registers the four internal handlers with the host."""
+
+    global _context
+
+    _context = ctx
+    ctx.method("probe", probe)
+    ctx.method("decode", decode)
+    ctx.method("video-probe", video_probe)
+    ctx.method("video-frames", video_frames)
+
+
 def _source(params: dict[str, Any]) -> Path:
     value = params.get("path")
 
     if not isinstance(value, str) or not value:
         raise ServiceError(
-            "protocol/invalid-request", "media methods need a 'path' string"
+            "felyrics.media/bad-request", "media methods need a 'path' string"
         )
 
     return Path(value)
@@ -177,7 +193,7 @@ def _optional_positive_int(params: dict[str, Any], name: str) -> int | None:
 
     if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
         raise ServiceError(
-            "protocol/invalid-request", f"'{name}' must be a positive integer"
+            "felyrics.media/bad-request", f"'{name}' must be a positive integer"
         )
 
     return value
@@ -191,7 +207,7 @@ def _optional_text(params: dict[str, Any], name: str) -> str | None:
 
     if not isinstance(value, str) or not value:
         raise ServiceError(
-            "protocol/invalid-request", f"'{name}' must be a non-empty string"
+            "felyrics.media/bad-request", f"'{name}' must be a non-empty string"
         )
 
     return value
@@ -205,14 +221,18 @@ def _optional_number(params: dict[str, Any], name: str, default: float) -> float
 
     # bool is an int in Python, and `True` seconds is never what anyone meant.
     if isinstance(value, bool) or not isinstance(value, (int, float)):
-        raise ServiceError("protocol/invalid-request", f"'{name}' must be a number")
+        raise ServiceError(
+            "felyrics.media/bad-request", f"'{name}' must be a number"
+        )
 
     # `json` accepts NaN and Infinity as literals, and both make every comparison
     # below false: a batch would come back empty with no error to explain it.
     number = float(value)
 
     if not math.isfinite(number):
-        raise ServiceError("protocol/invalid-request", f"'{name}' must be finite")
+        raise ServiceError(
+            "felyrics.media/bad-request", f"'{name}' must be finite"
+        )
 
     return number
 
@@ -225,50 +245,44 @@ def _frame_width(params: dict[str, Any]) -> int | None:
 
     if not MIN_FRAME_WIDTH <= width <= MAX_FRAME_WIDTH:
         raise ServiceError(
-            "protocol/invalid-request",
+            "felyrics.media/bad-request",
             f"'width' must be between {MIN_FRAME_WIDTH} and {MAX_FRAME_WIDTH}",
         )
 
     return width
 
 
-def _new_job_dir(kind: str) -> Path:
-    """Creates an empty directory per call, without touching the last one.
+def _new_job(kind: str) -> Path:
+    """Creates an empty job directory through the host's allocator.
 
-    A job directory only has to live until the next call of the same kind: the
-    app works on one song at a time, and a result path is handed to the renderer
-    immediately. The cache is user data, not the system temp directory, so
-    nothing else would ever delete this -- one decode leaves one full copy of the
-    audio behind, one frame request leaves one batch of stills.
-
-    The bucket is per kind because the consumers overlap: the renderer can still
-    be playing the decoded audio while the timeline asks for thumbnails, and a
-    shared bucket would delete the file under the player.
-
-    `kind` is also half of the media URL the desktop app builds
-    (`app://media/<kind>/<job>/<file>`), and the other half is a whitelist in
-    `apps/desktop/src/main/app-assets.ts` (`JOB_KINDS`). A new bucket here is a
-    URL the desktop never builds until that whitelist learns the name -- no
-    error, just a picture that never appears.
-
-    The old directory is dropped by `_keep_only` only once the new result is
-    complete, so a request that fails or returns nothing leaves the previous
-    one usable instead of destroying it first.
+    The host owns the layout (`<cache>/jobs/<job>` today); the plugin only names
+    the kind. Cleanup happens in `_keep_only` once a result is complete.
     """
 
-    directory = runtime.cache_root() / "jobs" / kind / uuid.uuid4().hex
-    directory.mkdir(parents=True, exist_ok=True)
+    if _context is None:
+        raise RuntimeError("the media plugin was imported without serve()")
 
-    return directory
+    return _context.new_job(kind)
 
 
-def _keep_only(kind: str, keep: Path) -> None:
+def _keep_only(keep: Path, kind: str) -> None:
     """Drops every earlier job directory of this kind, once `keep` is complete.
 
-    Cleanup is best effort on purpose: on Windows the previous file can still be
-    open in the renderer, and losing a leak is cheaper than failing a request.
+    Job directories are flat, so the kind comes from the marker the host writes
+    into each one; the audio and the stills jobs therefore cannot delete each
+    other. Cleanup is best effort on purpose: on Windows the previous file can
+    still be open in the renderer, and losing a leak is cheaper than failing a
+    request.
     """
 
-    for old in (runtime.cache_root() / "jobs" / kind).iterdir():
-        if old != keep:
+    for old in keep.parent.iterdir():
+        if old == keep or not old.is_dir():
+            continue
+
+        try:
+            previous = (old / KIND_FILE).read_text(encoding="utf-8")
+        except OSError:
+            continue
+
+        if previous == kind:
             shutil.rmtree(old, ignore_errors=True)

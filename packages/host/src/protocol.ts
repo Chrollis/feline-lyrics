@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import { StringDecoder } from 'node:string_decoder';
 
-import { ToolchainError } from '../errors.js';
+import { ToolchainError } from '@felyrics/toolchain';
 
 /**
  * The envelope both sides speak. Each side states its own version and rejects a
@@ -91,8 +91,8 @@ interface Pending {
  *
  * The vocabulary belongs to the backend (`media/open-failed`,
  * `method/not-found`, `protocol/invalid-request`, `internal/error`), which is why
- * this is not a `ToolchainError`: the toolchain cannot enumerate codes that a new
- * service method may invent, and a backend release must not need a toolchain one.
+ * this is not a `ToolchainError`: a closed union cannot enumerate codes that a
+ * new service method may invent, and a backend release must not need one.
  */
 export class BackendError extends Error {
   readonly code: string;

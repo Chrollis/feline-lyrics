@@ -19,7 +19,7 @@ from pathlib import Path
 import av
 import numpy as np
 
-from ..errors import ServiceError
+from felyrics_host.errors import ServiceError
 from . import container as containers
 
 
@@ -91,7 +91,7 @@ def decode(
         target_layout = layout or _layout_name(context, path)
 
         if not target_rate:
-            raise ServiceError("media/unknown-rate", f"{path} declares no sample rate")
+            raise ServiceError("felyrics.media/unknown-rate", f"{path} declares no sample rate")
 
         try:
             resampler = av.AudioResampler(
@@ -101,7 +101,7 @@ def decode(
             )
         except (ValueError, av.FFmpegError) as error:
             raise ServiceError(
-                "media/unsupported-format",
+                "felyrics.media/unsupported-format",
                 f"cannot convert {path} to {target_rate} Hz {target_layout}: {error}",
             ) from error
 
@@ -115,7 +115,7 @@ def decode(
                 chunks.append(_plane(converted))
         except av.FFmpegError as error:
             raise ServiceError(
-                "media/decode-failed", f"cannot decode {path}: {error}"
+                "felyrics.media/decode-failed", f"cannot decode {path}: {error}"
             ) from error
 
     if chunks:
@@ -148,7 +148,7 @@ def save(audio: Audio, path: str | Path) -> None:
             output.mux(stream.encode(None))
     except av.FFmpegError as error:
         raise ServiceError(
-            "media/encode-failed", f"cannot write {target}: {error}"
+            "felyrics.media/encode-failed", f"cannot write {target}: {error}"
         ) from error
 
 
@@ -179,7 +179,7 @@ def _channels(layout: str, path: str | Path) -> int:
         return av.AudioLayout(layout).nb_channels
     except ValueError as error:
         raise ServiceError(
-            "media/unknown-layout", f"{path} cannot be expressed as {layout!r}"
+            "felyrics.media/unknown-layout", f"{path} cannot be expressed as {layout!r}"
         ) from error
 
 
@@ -187,7 +187,7 @@ def _audio_stream(
     container: av.container.InputContainer, path: str | Path
 ) -> av.audio.stream.AudioStream:
     if not container.streams.audio:
-        raise ServiceError("media/no-audio-stream", f"{path} has no audio stream")
+        raise ServiceError("felyrics.media/no-audio-stream", f"{path} has no audio stream")
 
     return container.streams.audio[0]
 
@@ -196,6 +196,6 @@ def _layout_name(
     context: av.AudioCodecContext, path: str | Path
 ) -> str:
     if context.layout is None:
-        raise ServiceError("media/unknown-layout", f"{path} declares no channel layout")
+        raise ServiceError("felyrics.media/unknown-layout", f"{path} declares no channel layout")
 
     return context.layout.name

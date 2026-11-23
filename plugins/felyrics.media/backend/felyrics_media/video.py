@@ -19,7 +19,7 @@ from pathlib import Path
 import av
 import numpy as np
 
-from ..errors import ServiceError
+from felyrics_host.errors import ServiceError
 from . import container as containers
 
 # A preview asks for a strip of thumbnails, not for a frame dump. The cap keeps
@@ -115,7 +115,7 @@ def frames(
                     return
         except av.FFmpegError as error:
             raise ServiceError(
-                "media/decode-failed", f"cannot decode {path}: {error}"
+                "felyrics.media/decode-failed", f"cannot decode {path}: {error}"
             ) from error
 
 
@@ -173,6 +173,6 @@ def _video_stream(
     opened: av.container.InputContainer, path: str | Path
 ) -> av.video.stream.VideoStream:
     if not opened.streams.video:
-        raise ServiceError("media/no-video-stream", f"{path} has no video stream")
+        raise ServiceError("felyrics.media/no-video-stream", f"{path} has no video stream")
 
     return opened.streams.video[0]

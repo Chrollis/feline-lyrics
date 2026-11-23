@@ -1,6 +1,6 @@
 """Audio decoding tests. Standard library plus av and numpy.
 
-Run with: python -m unittest discover -s services/tests -v
+Run with: python -m unittest discover -s plugins/felyrics.media/backend/tests -v
 """
 
 import tempfile
@@ -9,9 +9,9 @@ from pathlib import Path
 
 import numpy as np
 
-from felyrics.errors import ServiceError
-from felyrics.media.audio import decode, probe
 from support import write_flac
+from felyrics_host.errors import ServiceError
+from felyrics_media.audio import decode, probe
 
 
 class AudioTest(unittest.TestCase):
@@ -69,7 +69,7 @@ class AudioTest(unittest.TestCase):
         with self.assertRaises(ServiceError) as caught:
             decode(self.dir / "nope.flac")
 
-        self.assertEqual(caught.exception.code, "media/open-failed")
+        self.assertEqual(caught.exception.code, "felyrics.media/open-failed")
 
     def test_a_file_that_is_not_media_is_a_media_error(self):
         source = self.dir / "notes.txt"
@@ -78,7 +78,7 @@ class AudioTest(unittest.TestCase):
         with self.assertRaises(ServiceError) as caught:
             probe(source)
 
-        self.assertEqual(caught.exception.code, "media/open-failed")
+        self.assertEqual(caught.exception.code, "felyrics.media/open-failed")
 
     def test_an_unknown_layout_is_refused(self):
         source = self.dir / "music.flac"
@@ -87,7 +87,7 @@ class AudioTest(unittest.TestCase):
         with self.assertRaises(ServiceError) as caught:
             decode(source, layout="no-such-layout")
 
-        self.assertEqual(caught.exception.code, "media/unsupported-format")
+        self.assertEqual(caught.exception.code, "felyrics.media/unsupported-format")
 
 
 if __name__ == "__main__":
