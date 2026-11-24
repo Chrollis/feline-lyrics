@@ -14,6 +14,9 @@ export type PluginParams = Readonly<Record<string, unknown>>;
 /** A handler registered on the plugin's public table. */
 export type PluginMethod = (params: PluginParams) => unknown | Promise<unknown>;
 
+/** A button the host draws; commands take no parameters. */
+export type PluginCommand = () => unknown | Promise<unknown>;
+
 export interface BackendCallOptions {
   /** How long the host waits for this call, in integer milliseconds. */
   readonly timeoutMs?: number;
@@ -28,6 +31,23 @@ export interface PluginBackend {
   ): Promise<unknown>;
 }
 
+/** What the host may pick for the plugin; the plugin never sees the dialog. */
+export interface PickFileOptions {
+  /** The file kinds the picker offers. `any` shows no filter. */
+  readonly kind: 'audio' | 'video' | 'any';
+}
+
+/** Services the host runs on the plugin's behalf. */
+export interface PluginHostServices {
+  /** The chosen path, or `null` when the user cancelled. */
+  pickFile(options: PickFileOptions): Promise<string | null>;
+  /**
+   * The plugin's own backend, when the host routes calls for it. The plugin
+   * never gets to name a plugin id: the route is bound to the caller.
+   */
+  backend?: PluginBackend;
+}
+
 /** What `activate(ctx)` receives. */
 export interface PluginContext {
   /** The derived id, for example `felyrics.media`. */
@@ -36,5 +56,11 @@ export interface PluginContext {
   readonly api: number;
   /** Registers a public method under its short name. */
   method(name: string, handler: PluginMethod): void;
+  /** Registers a command the host draws as a button. */
+  command(id: string, handler: PluginCommand): void;
+  /** Runs after the last request, newest first. */
+  onDispose(handler: () => unknown | Promise<unknown>): void;
   readonly backend: PluginBackend;
+  /** Host-owned work the plugin may ask for. */
+  readonly host: PluginHostServices;
 }

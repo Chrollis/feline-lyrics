@@ -1,12 +1,55 @@
 export {
+  createUtilityChannel,
+  type UtilityChannelOptions,
+  type UtilityChild,
+} from './channel.js';
+export {
+  discoverPluginDirectories,
+  discoverPlugins,
+  type DiscoveryOptions,
+} from './loader.js';
+export {
+  isShortName,
+  loadManifest,
+  ManifestError,
+  PLUGIN_API,
+  PLUGIN_HOSTS,
+  WORKER_LIMIT,
+  type CommandContribution,
+  type LoadManifestOptions,
+  type ManifestErrorCode,
+  type ManifestIssue,
+  type PluginHost,
+  type PluginManifest,
+  type PythonTarget,
+} from './manifest.js';
+export {
+  DEFAULT_ACTIVATION_TIMEOUT_MS,
+  DEFAULT_DISPOSAL_TIMEOUT_MS,
+  PluginHandle,
+  PluginHosts,
+  PluginLifecycleError,
+  type PluginHandleOptions,
+  type PluginIssue,
+  type PluginState,
+  type PluginSummary,
+} from './lifecycle.js';
+export {
   resolveHostPaths,
   type HostPathInputs,
   type HostPaths,
 } from './paths.js';
 export {
+  servePlugin,
+  type ServePluginOptions,
+} from './plugin-host.js';
+export {
   type BackendCallOptions,
+  type PickFileOptions,
   type PluginBackend,
+  type PluginCommand,
   type PluginContext,
+  type PluginHostServices,
   type PluginMethod,
   type PluginParams,
 } from './plugin.js';
@@ -20,3 +63,12 @@ export {
   type ServiceOptions,
   type ServiceRequestOptions,
 } from './protocol.js';
+export {
+  isUtilityProtocolVersion,
+  UTILITY_PROTOCOL_VERSION,
+  type HostCommand,
+  type PluginEvent,
+  type PluginHostTransport,
+  type PluginTransport,
+  type WireError,
+} from './utility-protocol.js';
