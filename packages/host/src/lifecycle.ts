@@ -1,6 +1,6 @@
 import type { CommandContribution, PluginManifest } from './manifest.js';
 import type { PluginHostServices, PluginParams } from './plugin.js';
-import { BackendError, DEFAULT_REQUEST_TIMEOUT_MS } from './protocol.js';
+import { BackendError } from './protocol.js';
 import {
   UTILITY_PROTOCOL_VERSION,
   type PluginEvent,
@@ -36,8 +36,9 @@ export class PluginLifecycleError extends BackendError {
     code: string,
     message: string,
     issues: readonly PluginIssue[] = [],
+    data?: unknown,
   ) {
-    super(code, message);
+    super(code, message, data);
     this.name = 'PluginLifecycleError';
     this.issues = issues;
   }
@@ -49,7 +50,6 @@ export interface PluginHandleOptions {
   /** Host-owned work a plugin may ask for, e.g. the native file picker. */
   readonly host?: PluginHostServices;
   readonly activationTimeoutMs?: number;
-  readonly requestTimeoutMs?: number;
   readonly disposalTimeoutMs?: number;
 }
 
@@ -321,16 +321,51 @@ export class PluginHandle {
     }
 
     try {
-      return await withTimeout(
-        answer,
-        timeoutMs ?? this.options.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS,
-        'core/timeout',
-        `${label} did not answer`,
-      );
+      // Public calls carry no host timeout: the plugin owns its budget, and a
+      // slow frame decode must not be killed by a clock nobody asked for.
+      // Only an explicit timeoutMs arms a timer.
+      return timeoutMs === undefined
+        ? await answer
+        : await withTimeout(
+            answer,
+            timeoutMs,
+            'core/timeout',
+            `${label} did not answer`,
+          );
     } catch (error) {
       this.pending.delete(seq);
       throw describeError(error);
     }
+  }
+
+  /**
+   * B section 8: a plugin error is its own id plus a declared short name.
+   * Host codes (core/*) pass through; anything else becomes core/internal,
+   * with the original code kept in data.originalCode.
+   */
+  private pluginError(error: {
+    readonly code: string;
+    readonly message: string;
+  }): PluginLifecycleError {
+    const prefix = `${this.manifest.id}/`;
+    const short = error.code.startsWith(prefix)
+      ? error.code.slice(prefix.length)
+      : undefined;
+    const declared =
+      error.code.startsWith('core/') ||
+      error.code.startsWith('protocol/') ||
+      (short !== undefined && this.manifest.errors.includes(short));
+
+    if (declared) {
+      return new PluginLifecycleError(error.code, error.message);
+    }
+
+    return new PluginLifecycleError(
+      'core/internal',
+      `${error.code}: ${error.message}`,
+      [],
+      { originalCode: error.code },
+    );
   }
 
   private async load(): Promise<void> {
@@ -585,9 +620,7 @@ export class PluginHandle {
       if (event.kind === 'result') {
         pending.resolve(event.result);
       } else {
-        pending.reject(
-          new PluginLifecycleError(event.error.code, event.error.message),
-        );
+        pending.reject(this.pluginError(event.error));
       }
 
       return;

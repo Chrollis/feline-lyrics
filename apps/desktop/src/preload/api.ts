@@ -14,7 +14,13 @@
 /** What a handler returns. A rejection would reach the renderer as a plain string. */
 export type IpcResult<T> =
   | { readonly ok: true; readonly value: T }
-  | { readonly ok: false; readonly code: string; readonly message: string };
+  | {
+      readonly ok: false;
+      readonly code: string;
+      readonly message: string;
+      /** Context the error carried, e.g. the code a plugin error was replaced with. */
+      readonly data?: unknown;
+    };
 
 /**
  * One plugin as the host reports it. `state` is the lifecycle state
@@ -26,6 +32,8 @@ export interface PluginSummary {
   readonly state: string;
   readonly methods: readonly string[];
   readonly commands: readonly { readonly id: string; readonly title: string }[];
+  /** Present when the plugin failed before it could register. */
+  readonly message?: string;
 }
 
 /** What the renderer may ask a plugin. `params` is the method's JSON object. */

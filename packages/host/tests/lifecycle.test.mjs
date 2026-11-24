@@ -94,7 +94,6 @@ async function start(t, source, overrides = {}, options = {}) {
   const handle = new PluginHandle(manifest(directory, overrides), {
     createChannel: () => channels.host,
     activationTimeoutMs: 200,
-    requestTimeoutMs: 200,
     disposalTimeoutMs: 200,
     ...options,
   });
@@ -121,6 +120,48 @@ export async function activate(ctx) {
   assert.deepEqual(handle.publicMethods, ['fixtures.echo/echo']);
   assert.deepEqual(await handle.request('fixtures.echo/echo', { value: 2 }), {
     echo: 2,
+  });
+});
+
+test('a request without a timeout is not cut by a host clock', async (t) => {
+  const handle = await start(
+    t,
+    `
+export async function activate(ctx) {
+  ctx.method('slow', async () => {
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    return { waited: true };
+  });
+}
+`,
+    { methods: ['slow'] },
+  );
+
+  await handle.enable();
+  assert.deepEqual(await handle.request('fixtures.echo/slow', {}), {
+    waited: true,
+  });
+});
+
+test('an explicit timeout still stops a slow request', async (t) => {
+  const handle = await start(
+    t,
+    `
+export async function activate(ctx) {
+  ctx.method('slow', async () => {
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    return {};
+  });
+}
+`,
+    { methods: ['slow'] },
+  );
+
+  await handle.enable();
+  await assert.rejects(handle.request('fixtures.echo/slow', {}, 5), (error) => {
+    assert.equal(error.code, 'core/timeout');
+
+    return true;
   });
 });
 
@@ -355,7 +396,7 @@ test('request names are checked before they reach the plugin', async (t) => {
   });
 });
 
-test('a handler failure keeps the code the plugin chose', async (t) => {
+test('an undeclared plugin code becomes core/internal', async (t) => {
   const handle = await start(t, `
 export async function activate(ctx) {
   ctx.method('echo', () => {
@@ -367,8 +408,51 @@ export async function activate(ctx) {
   await handle.enable();
 
   await assert.rejects(handle.request('fixtures.echo/echo', {}), (error) => {
+    assert.equal(error.code, 'core/internal');
+    assert.equal(error.data.originalCode, 'fixtures.echo/boom');
+    assert.match(error.message, /fixtures\.echo\/boom/);
+
+    return true;
+  });
+});
+
+test('a declared plugin code keeps its name', async (t) => {
+  const handle = await start(
+    t,
+    `
+export async function activate(ctx) {
+  ctx.method('echo', () => {
+    throw { code: 'fixtures.echo/boom', message: 'boom' };
+  });
+}
+`,
+    { errors: ['boom'] },
+  );
+
+  await handle.enable();
+
+  await assert.rejects(handle.request('fixtures.echo/echo', {}), (error) => {
     assert.equal(error.code, 'fixtures.echo/boom');
     assert.equal(error.message, 'boom');
+
+    return true;
+  });
+});
+
+test('a code from another plugin becomes core/internal', async (t) => {
+  const handle = await start(t, `
+export async function activate(ctx) {
+  ctx.method('echo', () => {
+    throw { code: 'someone.else/boom', message: 'boom' };
+  });
+}
+`);
+
+  await handle.enable();
+
+  await assert.rejects(handle.request('fixtures.echo/echo', {}), (error) => {
+    assert.equal(error.code, 'core/internal');
+    assert.equal(error.data.originalCode, 'someone.else/boom');
 
     return true;
   });
@@ -470,7 +554,6 @@ test('the host table lists plugins and routes by id', async (t) => {
   const hosts = new PluginHosts([manifest(directory)], {
     createChannel: () => channels.host,
     activationTimeoutMs: 200,
-    requestTimeoutMs: 200,
   });
 
   await hosts.enable('fixtures.echo');

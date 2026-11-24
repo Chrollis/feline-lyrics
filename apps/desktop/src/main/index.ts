@@ -6,12 +6,13 @@ import {
   BackendError,
   createUtilityChannel,
   discoverPlugins,
+  issueId,
   PluginHosts,
+  type DiscoveryIssue,
+  type PluginSummary,
   type PluginTransport,
 } from '@felyrics/host';
-import { ToolchainError } from '@felyrics/toolchain';
-
-import type { IpcResult } from '../preload/api.js';
+import { asResult, parsePluginCall, parsePluginCommand } from './plugin-ipc.js';
 import { APP_ENTRY_URL } from './app-assets.js';
 import { registerAppScheme, serveAppProtocol } from './app-protocol.js';
 import {
@@ -21,7 +22,8 @@ import {
   resolvePaths,
   shutdownBackend,
 } from './backend.js';
-import { runStartup, type StartupStatus } from './startup.js';
+import { enableBuiltinHosts } from './plugin-boot.js';
+import { describeFailure, runStartup, type StartupStatus } from './startup.js';
 
 // Before `app.whenReady()`: the scheme registry is frozen at startup.
 registerAppScheme();
@@ -44,6 +46,7 @@ const UTILITY_ENTRY = join(import.meta.dirname, 'utility.js');
 const JOBS_ROOT = join(resolvePaths().cacheDir, 'jobs');
 
 let pluginHosts: PluginHosts | null = null;
+let pluginFailures: readonly DiscoveryIssue[] = [];
 let progressWindow: BrowserWindow | null = null;
 let mainWindow: BrowserWindow | null = null;
 let latestStatus: StartupStatus | null = null;
@@ -105,7 +108,7 @@ async function start(force = false): Promise<void> {
   starting = true;
 
   try {
-    await runStartup({
+    const marker = await runStartup({
       paths: resolvePaths(),
       userDataDir: app.getPath('userData'),
       hostBackendRoot: hostPaths().hostBackendRoot,
@@ -114,7 +117,22 @@ async function start(force = false): Promise<void> {
       onStatus: publishStatus,
     });
 
-    await enableBuiltinPlugins();
+    try {
+      await enableBuiltinPlugins(marker.python);
+    } catch (error) {
+      // A builtin plugin is part of the product: if it cannot start, the app
+      // has nothing to offer, so startup fails at the progress window instead
+      // of opening a window with dead buttons.
+      const failure = describeFailure(error);
+      publishStatus({
+        phase: 'failed',
+        title: 'A builtin plugin could not start',
+        code: failure.code,
+        message: failure.message,
+        log: latestStatus?.log ?? [],
+      });
+      throw error;
+    }
 
     // Create the main window before closing the progress window: a gap with no
     // window would fire `window-all-closed` and quit the app mid-startup.
@@ -137,45 +155,66 @@ async function start(force = false): Promise<void> {
  * utility process. A `renderer`-host plugin stays `PENDING` until the renderer
  * host exists; discovery has already proved its manifest.
  */
-async function enableBuiltinPlugins(): Promise<void> {
-  const manifests = await discoverPlugins([hostPaths().builtinPluginsRoot]);
+async function enableBuiltinPlugins(pythonVersion: string): Promise<void> {
+  const discovery = await discoverPlugins(
+    [
+      { path: hostPaths().builtinPluginsRoot, kind: 'builtin' },
+      { path: hostPaths().userPluginsRoot, kind: 'user' },
+    ],
+    { pythonVersion },
+  );
 
-  pluginHosts = new PluginHosts(manifests, {
-    createChannel: (manifest): PluginTransport =>
-      createUtilityChannel({
-        fork: () =>
-          utilityProcess.fork(UTILITY_ENTRY, [], { serviceName: manifest.id }),
-      }),
-    // The plugin never touches a window: the picker is a host service, answered
-    // in the main process where the dialog lives.
-    host: {
-      pickFile: (options) => pickFile(options.kind),
-      // One Python process holds every builtin plugin's backend for now, so the
-      // host is the only party that can route a call to it.
-      backend: {
-        call: (name, params, options) =>
-          callBackend(
-            name,
-            params as Record<string, unknown>,
-            options?.timeoutMs ?? BACKEND_TIMEOUT_MS,
-          ),
+  pluginFailures = discovery.issues;
+
+  for (const issue of discovery.issues) {
+    console.error('[plugin]', issue.directory, issue.code, issue.message);
+  }
+
+  const hosts = new PluginHosts(
+    discovery.plugins.map((plugin) => plugin.manifest),
+    {
+      createChannel: (manifest): PluginTransport =>
+        createUtilityChannel({
+          fork: () =>
+            utilityProcess.fork(UTILITY_ENTRY, [], { serviceName: manifest.id }),
+        }),
+      // The plugin never touches a window: the picker is a host service, answered
+      // in the main process where the dialog lives.
+      host: {
+        pickFile: (options) => pickFile(options.kind),
+        // One Python process holds every builtin plugin's backend for now, so the
+        // host is the only party that can route a call to it.
+        backend: {
+          call: (name, params, options) =>
+            callBackend(
+              name,
+              params as Record<string, unknown>,
+              options?.timeoutMs ?? BACKEND_TIMEOUT_MS,
+            ),
+        },
       },
     },
-  });
+  );
 
-  for (const manifest of manifests) {
-    if (manifest.host !== 'utility') {
-      continue;
-    }
+  pluginHosts = hosts;
+  await enableBuiltinHosts(hosts, discovery.plugins);
+}
 
-    try {
-      await pluginHosts.enable(manifest.id);
-    } catch (error) {
-      // A broken builtin plugin fails its own state; the window still opens so
-      // the failure can be read instead of showing a blank app.
-      console.error('[plugin]', manifest.id, error);
-    }
-  }
+/** Hosts plus the directories discovery could not turn into a plugin. */
+function listPlugins(): readonly PluginSummary[] {
+  const hosts = pluginHosts?.list() ?? [];
+  const known = new Set(hosts.map((plugin) => plugin.id));
+  const failed = pluginFailures
+    .filter((issue) => !known.has(issueId(issue)))
+    .map((issue) => ({
+      id: issueId(issue),
+      state: 'FAILED' as const,
+      methods: [],
+      commands: [],
+      message: `${issue.code}: ${issue.message}`,
+    }));
+
+  return [...hosts, ...failed];
 }
 
 /** One public method call, validated before it reaches the lifecycle. */
@@ -184,39 +223,9 @@ async function requestPlugin(request: unknown): Promise<unknown> {
     throw new BackendError('core/not-ready', 'the plugin hosts are not enabled');
   }
 
-  if (typeof request !== 'object' || request === null) {
-    throw new BackendError('protocol/bad-request', 'request must be an object');
-  }
+  const { name, params, timeoutMs } = parsePluginCall(request);
 
-  const { name, params, timeoutMs } = request as {
-    name?: unknown;
-    params?: unknown;
-    timeoutMs?: unknown;
-  };
-
-  if (typeof name !== 'string') {
-    throw new BackendError('protocol/bad-request', 'name must be a string');
-  }
-
-  const answer = params ?? {};
-
-  if (typeof answer !== 'object' || answer === null || Array.isArray(answer)) {
-    throw new BackendError('protocol/bad-request', 'params must be an object');
-  }
-
-  if (
-    timeoutMs !== undefined &&
-    (typeof timeoutMs !== 'number' ||
-      !Number.isFinite(timeoutMs) ||
-      timeoutMs <= 0)
-  ) {
-    throw new BackendError(
-      'protocol/bad-request',
-      'timeoutMs must be a positive number',
-    );
-  }
-
-  return pluginHosts.request(name, answer as Record<string, unknown>, timeoutMs);
+  return pluginHosts.request(name, params as Record<string, unknown>, timeoutMs);
 }
 
 /** One command invocation; commands take no parameters. */
@@ -225,30 +234,7 @@ async function commandPlugin(request: unknown): Promise<unknown> {
     throw new BackendError('core/not-ready', 'the plugin hosts are not enabled');
   }
 
-  if (typeof request !== 'object' || request === null) {
-    throw new BackendError('protocol/bad-request', 'request must be an object');
-  }
-
-  const { name, timeoutMs } = request as {
-    name?: unknown;
-    timeoutMs?: unknown;
-  };
-
-  if (typeof name !== 'string') {
-    throw new BackendError('protocol/bad-request', 'name must be a string');
-  }
-
-  if (
-    timeoutMs !== undefined &&
-    (typeof timeoutMs !== 'number' ||
-      !Number.isFinite(timeoutMs) ||
-      timeoutMs <= 0)
-  ) {
-    throw new BackendError(
-      'protocol/bad-request',
-      'timeoutMs must be a positive number',
-    );
-  }
+  const { name, timeoutMs } = parsePluginCommand(request);
 
   return pluginHosts.command(name, timeoutMs);
 }
@@ -356,30 +342,6 @@ app.on('window-all-closed', () => {
   }
 });
 
-/**
- * A rejected handler crosses the IPC boundary as a plain string, so the code the
- * toolchain carries is lost exactly here. Hand back the failure as a value
- * instead: the renderer can branch on `code` without parsing a message.
- *
- * Two vocabularies reach this point: the toolchain's own (`uv/*`, `target/*`) and
- * the backend's (`media/*`, `protocol/*`). Both keep their code; anything else is
- * a bug here, not a diagnosis.
- */
-async function asResult<T>(run: () => Promise<T>): Promise<IpcResult<T>> {
-  try {
-    return { ok: true, value: await run() };
-  } catch (error) {
-    return {
-      ok: false,
-      code:
-        error instanceof ToolchainError || error instanceof BackendError
-          ? error.code
-          : 'ipc/unexpected',
-      message: error instanceof Error ? error.message : String(error),
-    };
-  }
-}
-
 const OPEN_FILE_FILTERS = {
   audio: [
     { name: 'Audio', extensions: ['flac', 'mp3', 'wav', 'm4a', 'ogg', 'opus'] },
@@ -420,9 +382,7 @@ ipcMain.handle('ping', () => 'pong');
 
 ipcMain.handle('backend:ping', () => asResult(() => pingBackend()));
 
-ipcMain.handle('plugin:list', () =>
-  asResult(async () => pluginHosts?.list() ?? []),
-);
+ipcMain.handle('plugin:list', () => asResult(async () => listPlugins()));
 
 ipcMain.handle('plugin:request', (_event, request: unknown) =>
   asResult(() => requestPlugin(request)),
