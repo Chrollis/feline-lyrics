@@ -18,7 +18,7 @@ import sys
 from . import runtime
 from .loader import load_plugins
 from .manifest import PluginError
-from .server import METHODS, PLUGIN_METHODS, serve
+from .server import METHODS, PLUGIN_METHODS, PluginMethod, serve
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -56,25 +56,29 @@ def main(argv: list[str] | None = None) -> int:
 
         for plugin in loaded:
             for name, handler in plugin.registry.handlers().items():
-                # The TypeScript face is the public router; until it exists the
-                # wire also answers the public name, so the app can move off the
-                # legacy `media/*` names now and keep them working when the two
-                # faces meet.
-                for wire in (name, f"{plugin.manifest.id}/{name}"):
-                    if wire in METHODS or wire in PLUGIN_METHODS:
-                        raise PluginError(
-                            "core/methods-mismatch",
-                            f"method {wire!r} from {plugin.manifest.id} is "
-                            "already registered",
-                            issues=[
-                                {
-                                    "path": "contributes.internal",
-                                    "message": wire,
-                                }
-                            ],
-                        )
+                # The backend speaks internal short names only: the public
+                # `<id>/<short>` form belongs to the TypeScript face, which
+                # forwards the short name after its own lookup. The internal
+                # name is scoped to the plugin, so two plugins may both use
+                # `probe` without colliding.
+                if (plugin.manifest.id, name) in PLUGIN_METHODS:
+                    raise PluginError(
+                        "core/methods-mismatch",
+                        f"method {name!r} from {plugin.manifest.id} is "
+                        "already registered",
+                        issues=[
+                            {
+                                "path": "contributes.internal",
+                                "message": name,
+                            }
+                        ],
+                    )
 
-                    PLUGIN_METHODS[wire] = handler
+                PLUGIN_METHODS[(plugin.manifest.id, name)] = PluginMethod(
+                    plugin.manifest.id,
+                    frozenset(plugin.manifest.errors),
+                    handler,
+                )
     except PluginError as error:
         print(f"{error.code}: {error.message}", file=sys.stderr)
 
