@@ -165,6 +165,25 @@ export async function activate(ctx) {
   });
 });
 
+test('a result over the payload bound is refused', async (t) => {
+  const handle = await start(
+    t,
+    `
+export async function activate(ctx) {
+  ctx.method('huge', () => 'x'.repeat(1024 * 1024 + 1));
+}
+`,
+    { methods: ['huge'] },
+  );
+
+  await handle.enable();
+  await assert.rejects(handle.request('fixtures.echo/huge', {}), (error) => {
+    assert.equal(error.code, 'protocol/oversize');
+
+    return true;
+  });
+});
+
 test('a backend call is routed through the host services', async (t) => {
   const calls = [];
   const handle = await start(
@@ -174,7 +193,7 @@ export async function activate(ctx) {
   ctx.method('echo', (params) => ctx.backend.call('echo', params));
 }
 `,
-    {},
+    { python: { module: 'fixtures', attribute: 'serve' } },
     {
       host: {
         pickFile: async () => null,
@@ -198,11 +217,15 @@ export async function activate(ctx) {
 });
 
 test('a plugin with no backend route is refused, not hung', async (t) => {
-  const handle = await start(t, `
+  const handle = await start(
+    t,
+    `
 export async function activate(ctx) {
   ctx.method('echo', (params) => ctx.backend.call('echo', params));
 }
-`);
+`,
+    { python: { module: 'fixtures', attribute: 'serve' } },
+  );
 
   await handle.enable();
 
@@ -214,6 +237,24 @@ export async function activate(ctx) {
       return true;
     },
   );
+});
+
+test('a TS-only plugin has no backend in its context', async (t) => {
+  const handle = await start(t, `
+export async function activate(ctx) {
+  if (ctx.backend !== undefined) {
+    throw new Error('a TS-only plugin must not receive a backend');
+  }
+
+  ctx.method('echo', () => ({ fine: true }));
+}
+`);
+
+  await handle.enable();
+
+  assert.deepEqual(await handle.request('fixtures.echo/echo', {}), {
+    fine: true,
+  });
 });
 
 test('a declared method the plugin did not register fails the plugin', async (t) => {

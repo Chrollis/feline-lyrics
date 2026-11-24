@@ -2,10 +2,10 @@
  * The TypeScript surface a plugin is written against.
  *
  * This is the v0 subset the media plugin needs: identity, the api it declared,
- * one way to register a public method, and one way to reach the plugin's own
- * backend. The loader and the lifecycle (`onDispose`, workers, storage) arrive
- * with the host that can enforce them; declaring them earlier would let a
- * plugin compile against something nothing can honour.
+ * the public methods and commands it registers, a host service (the file
+ * picker), and one way to reach the plugin's own backend. Workers and storage
+ * arrive with the host that can enforce them; declaring them earlier would let
+ * a plugin compile against something nothing can honour.
  */
 
 /** The JSON object every method receives. */
@@ -60,7 +60,13 @@ export interface PluginContext {
   command(id: string, handler: PluginCommand): void;
   /** Runs after the last request, newest first. */
   onDispose(handler: () => unknown | Promise<unknown>): void;
-  readonly backend: PluginBackend;
+  /**
+   * The plugin's own backend, or `undefined` for a plugin whose manifest
+   * declares no backend face. The host never synthesizes a broken one: asking
+   * for a route that cannot exist is a plugin bug, not a runtime error to
+   * carry.
+   */
+  readonly backend?: PluginBackend;
   /** Host-owned work the plugin may ask for. */
   readonly host: PluginHostServices;
 }
