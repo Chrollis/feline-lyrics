@@ -3,11 +3,22 @@ import { resolve } from 'node:path';
 
 import type { ToolchainPaths } from '../layout/paths.js';
 import { backendPaths } from '../layout/paths.js';
+import { DEFAULT_MIRRORS, type ResolvedMirrorConfig } from '../mirrors.js';
+import {
+  ensurePython,
+  type EnsurePythonOptions,
+  type InstalledPython,
+} from './download-python.js';
 import { writePth } from './pth.js';
 import { requirementsFingerprint } from './requirements.js';
-import { isReady, writeReadyMarker, type ReadyMarker } from './ready.js';
 import {
-  PYTHON_VERSION,
+  isReady,
+  readReadyMarker,
+  writeReadyMarker,
+  type ReadyMarker,
+} from './ready.js';
+import {
+  PYTHON_SHORT_VERSION,
   UV_VERSION,
   currentTarget,
   type PlatformTarget,
@@ -16,7 +27,6 @@ import {
   createVenv,
   downloadUv,
   installPackages,
-  installPython,
   type RunUv,
   type UvContext,
 } from './uv.js';
@@ -48,12 +58,34 @@ export interface ProvisionOptions {
   readonly importPaths: readonly string[];
   /** Rebuild even when the marker says the backend is ready. */
   readonly force?: boolean;
+  /**
+   * Where the interpreter archive comes from. Omitted means the built-in
+   * official sources; the application passes the user's `mirrors.json` once
+   * the startup path reads it.
+   */
+  readonly mirrors?: ResolvedMirrorConfig;
+  /** Which python series to install; the pinned 3.12 by default. */
+  readonly pythonSeries?: string;
+  /** Tests replace the downloader; production uses the real one. */
+  readonly ensurePython?: (
+    options: EnsurePythonOptions,
+  ) => Promise<InstalledPython>;
   readonly fetchImpl?: typeof fetch;
   readonly run?: RunUv;
   readonly target?: PlatformTarget;
   readonly onOutput?: (chunk: string, stream: 'stdout' | 'stderr') => void;
   /** Called before each phase, so a window can name what is happening. */
   readonly onStep?: (step: ProvisionStep) => void;
+  /**
+   * Bytes of the current download. A window shows this instead of guessing why
+   * a mirrored archive takes minutes; `total` is null when the server does not
+   * send a length.
+   */
+  readonly onProgress?: (
+    step: 'uv' | 'python',
+    received: number,
+    total: number | null,
+  ) => void;
   readonly signal?: AbortSignal;
 }
 
@@ -67,10 +99,13 @@ export interface ProvisionOptions {
 export function expectedMarker(
   importPaths: readonly string[],
   requirements: readonly string[],
+  python = '',
 ): ReadyMarker {
   return {
     uv: UV_VERSION,
-    python: PYTHON_VERSION,
+    // '' means "the version the archive carries"; the pre-check does not know
+    // it without downloading, and a real version is written after the install.
+    python,
     imports: importPaths.map((directory) => resolve(directory)).join('\n'),
     requirements: requirementsFingerprint(requirements),
   };
@@ -96,7 +131,9 @@ export async function provision(
   const step = options.onStep ?? (() => {});
 
   if (!options.force && (await isReady(backend, marker))) {
-    return marker;
+    // The pre-check does not know which 3.12 patch the install picked; the
+    // marker on disk does, so hand that one back.
+    return (await readReadyMarker(backend)) ?? marker;
   }
 
   // From here on this directory is being rebuilt, so the marker must stop
@@ -116,18 +153,46 @@ export async function provision(
 
   step('uv');
   await downloadUv(ctx, options.target ?? currentTarget(), {
+    ...(options.mirrors ? { sources: options.mirrors.uv } : {}),
     ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
+    ...(options.onProgress
+      ? {
+          onProgress: (received: number, total: number | null) =>
+            options.onProgress!('uv', received, total),
+        }
+      : {}),
   });
   step('python');
-  await installPython(ctx);
+  const install = options.ensurePython ?? ensurePython;
+  const installed = await install({
+    config: options.mirrors ?? DEFAULT_MIRRORS,
+    destination: backend.root,
+    cacheDir: options.paths.cacheDir,
+    series: options.pythonSeries ?? PYTHON_SHORT_VERSION,
+    ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
+    ...(options.signal ? { signal: options.signal } : {}),
+    ...(options.onProgress
+      ? {
+          onProgress: (received: number, total: number | null) =>
+            options.onProgress!('python', received, total),
+        }
+      : {}),
+  });
+  const installedMarker = expectedMarker(
+    options.importPaths,
+    requirements,
+    installed.release.version,
+  );
   step('venv');
-  await createVenv(ctx);
+  await createVenv(ctx, installed.pythonPath);
   step('pth');
   writePth(backend, options.importPaths);
   step('packages');
-  await installPackages(ctx, requirements);
+  await installPackages(ctx, requirements, {
+    ...(options.mirrors ? { indexes: options.mirrors.packages } : {}),
+  });
   step('marker');
-  await writeReadyMarker(backend, marker);
+  await writeReadyMarker(backend, installedMarker);
 
-  return marker;
+  return installedMarker;
 }
