@@ -8,6 +8,7 @@ export {
   JOB_ID,
   JOB_ORIGIN,
   JOB_SCHEME,
+  PLUGIN_ID,
   resolveJobFile,
 } from './jobs.js';
 export {
@@ -28,7 +29,6 @@ export {
   PLUGIN_API,
   PLUGIN_HOSTS,
   WORKER_LIMIT,
-  type CommandContribution,
   type LoadManifestOptions,
   type ManifestErrorCode,
   type ManifestIssue,
@@ -60,7 +60,6 @@ export {
   type BackendCallOptions,
   type PickFileOptions,
   type PluginBackend,
-  type PluginCommand,
   type PluginContext,
   type PluginHostServices,
   type PluginMethod,

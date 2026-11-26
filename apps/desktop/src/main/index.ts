@@ -1,5 +1,6 @@
 import { app, BrowserWindow, dialog, ipcMain, net, shell, utilityProcess } from 'electron';
 import type { OpenDialogOptions } from 'electron';
+import { mkdtemp, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import {
@@ -7,20 +8,28 @@ import {
   createUtilityChannel,
   discoverPlugins,
   PluginHosts,
+  type DiscoveredPlugin,
   type DiscoveryIssue,
   type PluginTransport,
 } from '@felyrics/host';
-import { asResult, parsePluginCall, parsePluginCommand } from './plugin-ipc.js';
+import { asResult, parsePluginCall } from './plugin-ipc.js';
 import { mergePluginList } from './plugin-list.js';
-import { mirrorConfigPath } from '@felyrics/toolchain';
+import {
+  mirrorConfigPath,
+  provisionPluginEnvironment,
+  readRequirements,
+  type ResolvedMirrorConfig,
+} from '@felyrics/toolchain';
 import { APP_ENTRY_URL } from './app-assets.js';
 import { registerAppScheme, serveAppProtocol } from './app-protocol.js';
 import {
   callBackend,
+  configureBackends,
   pingBackend,
   hostPaths,
   resolvePaths,
   shutdownBackend,
+  stopPluginBackend,
 } from './backend.js';
 import { restartBuiltinHosts, shutdownHosts } from './plugin-boot.js';
 import type { PluginSummary } from '../preload/api.js';
@@ -47,8 +56,17 @@ const UTILITY_ENTRY = join(import.meta.dirname, 'utility.js');
 /** The backend's job directories, exactly as it was told at launch. */
 const JOBS_ROOT = join(resolvePaths().cacheDir, 'jobs');
 
+/**
+ * The ids a `app://job/<plugin>/<job>/<file>` URL may name. Discovery fills it
+ * before the main window opens, so a stale URL cannot address a cache directory
+ * whose plugin the app no longer has.
+ */
+const jobPluginIds = new Set<string>();
+
 let pluginHosts: PluginHosts | null = null;
 let pluginFailures: readonly DiscoveryIssue[] = [];
+let discoveredPlugins: readonly DiscoveredPlugin[] = [];
+let startupMirrors: ResolvedMirrorConfig | null = null;
 let progressWindow: BrowserWindow | null = null;
 let mainWindow: BrowserWindow | null = null;
 let latestStatus: StartupStatus | null = null;
@@ -155,6 +173,8 @@ async function start(force = false): Promise<void> {  if (starting) {
       throw error;
     }
 
+    startupMirrors = mirrors;
+
     const marker = await withDeadline(
       runStartup({
         paths: resolvePaths(),
@@ -229,10 +249,36 @@ async function enableBuiltinPlugins(pythonVersion: string): Promise<void> {
   );
 
   pluginFailures = discovery.issues;
+  discoveredPlugins = discovery.plugins;
+
+  for (const plugin of discovery.plugins) {
+    jobPluginIds.add(plugin.manifest.id);
+  }
 
   for (const issue of discovery.issues) {
     console.error('[plugin]', issue.directory, issue.code, issue.message);
   }
+
+  configureBackends({
+    host: hostPaths(),
+    // A builtin plugin without a python half contributes no process to the
+    // group; a user plugin gets a process only when its environment exists.
+    builtin: discovery.plugins
+      .filter(
+        (plugin) =>
+          plugin.root === 'builtin' && plugin.manifest.python !== undefined,
+      )
+      .map((plugin) => ({
+        id: plugin.manifest.id,
+        directory: plugin.manifest.directory,
+      })),
+    user: discovery.plugins
+      .filter((plugin) => plugin.root === 'user')
+      .map((plugin) => ({
+        id: plugin.manifest.id,
+        directory: plugin.manifest.directory,
+      })),
+  });
 
   pluginHosts = await restartBuiltinHosts(
     pluginHosts ?? undefined,
@@ -284,15 +330,86 @@ async function requestPlugin(request: unknown): Promise<unknown> {
   return pluginHosts.request(name, params as Record<string, unknown>, timeoutMs);
 }
 
-/** One command invocation; commands take no parameters. */
-async function commandPlugin(request: unknown): Promise<unknown> {
-  if (pluginHosts === null) {
+function pluginIdFromRequest(value: unknown): string {
+  if (typeof value === 'object' && value !== null) {
+    const id = (value as { id?: unknown }).id;
+
+    if (typeof id === 'string' && id.length > 0) {
+      return id;
+    }
+  }
+
+  throw new BackendError('protocol/bad-request', 'a plugin id is required');
+}
+
+function findUserPlugin(id: string): DiscoveredPlugin {
+  const plugin = discoveredPlugins.find(
+    (candidate) => candidate.root === 'user' && candidate.manifest.id === id,
+  );
+
+  if (plugin === undefined) {
+    throw new BackendError('core/not-ready', `no user plugin ${id} is installed`);
+  }
+
+  return plugin;
+}
+
+/**
+ * Enabling a user plugin is two operations with one failure story: build its
+ * environment first (so a missing dependency is reported before any plugin code
+ * runs), then let the host table activate it. The backend process starts on the
+ * first method call, so an enabled plugin with no traffic costs no process.
+ */
+async function enableUserPlugin(
+  request: unknown,
+): Promise<readonly PluginSummary[]> {
+  const id = pluginIdFromRequest(request);
+  const plugin = findUserPlugin(id);
+  const hosts = pluginHosts;
+  const mirrors = startupMirrors;
+
+  if (hosts === null || mirrors === null) {
     throw new BackendError('core/not-ready', 'the plugin hosts are not enabled');
   }
 
-  const { name, timeoutMs } = parsePluginCommand(request);
+  const host = hostPaths();
+  const backendDirectory = join(plugin.manifest.directory, 'backend');
+  const tempDir = await mkdtemp(join(app.getPath('userData'), 'plugin-env-'));
 
-  return pluginHosts.command(name, timeoutMs);
+  try {
+    await provisionPluginEnvironment({
+      paths: resolvePaths(),
+      envRoot: host.pluginEnvsRoot,
+      id,
+      importPaths: [host.hostBackendRoot, backendDirectory],
+      requirements: readRequirements(backendDirectory),
+      tempDir,
+      mirrors,
+    });
+  } finally {
+    await rm(tempDir, { recursive: true, force: true });
+  }
+
+  await hosts.enable(id);
+
+  return listPlugins();
+}
+
+/** Disable first, then close the process: a closed process cannot answer. */
+async function disableUserPlugin(
+  request: unknown,
+): Promise<readonly PluginSummary[]> {
+  const id = pluginIdFromRequest(request);
+
+  findUserPlugin(id);
+
+  if (pluginHosts !== null) {
+    await pluginHosts.disable(id);
+  }
+
+  await stopPluginBackend(id);
+
+  return listPlugins();
 }
 
 /**
@@ -363,7 +480,11 @@ function createWindow(): void {
 
 if (locked) {
   app.whenReady().then(async () => {
-    serveAppProtocol({ rendererRoot: RENDERER_ROOT, jobsRoot: JOBS_ROOT });
+    serveAppProtocol({
+      rendererRoot: RENDERER_ROOT,
+      jobsRoot: JOBS_ROOT,
+      pluginIds: jobPluginIds,
+    });
 
     progressWindow = createProgressWindow();
     await start();
@@ -441,8 +562,12 @@ ipcMain.handle('plugin:request', (_event, request: unknown) =>
   asResult(() => requestPlugin(request)),
 );
 
-ipcMain.handle('plugin:command', (_event, request: unknown) =>
-  asResult(() => commandPlugin(request)),
+ipcMain.handle('plugin:enable', (_event, request: unknown) =>
+  asResult(() => enableUserPlugin(request)),
+);
+
+ipcMain.handle('plugin:disable', (_event, request: unknown) =>
+  asResult(() => disableUserPlugin(request)),
 );
 
 // The startup window asks for the latest status after it subscribes, because the
