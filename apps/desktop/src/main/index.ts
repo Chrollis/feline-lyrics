@@ -1,6 +1,6 @@
 import { app, BrowserWindow, dialog, ipcMain, net, shell, utilityProcess } from 'electron';
 import type { OpenDialogOptions } from 'electron';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import {
@@ -10,13 +10,13 @@ import {
   PluginHosts,
   type DiscoveredPlugin,
   type DiscoveryIssue,
+  type PluginManifest,
   type PluginTransport,
 } from '@felyrics/host';
 import { asResult, parsePluginCall } from './plugin-ipc.js';
 import { mergePluginList } from './plugin-list.js';
 import {
-  oncePerId,
-  planUserEnable,
+  UserPluginController,
   readPluginRequirements,
 } from './plugin-enable.js';
 import {
@@ -27,6 +27,7 @@ import {
 import { APP_ENTRY_URL } from './app-assets.js';
 import { registerAppScheme, serveAppProtocol } from './app-protocol.js';
 import {
+  addUserBackend,
   callBackend,
   configureBackends,
   pingBackend,
@@ -39,6 +40,8 @@ import { restartBuiltinHosts, shutdownHosts } from './plugin-boot.js';
 import type { PluginSummary } from '../preload/api.js';
 import { describeFailure, runStartup, type StartupStatus } from './startup.js';
 import { loadOrCreateMirrorConfig } from './mirror-config.js';
+import { installPickedPlugin } from './plugin-install-runtime.js';
+import { installPluginDirectory } from './plugin-install.js';
 
 // Before `app.whenReady()`: the scheme registry is frozen at startup.
 registerAppScheme();
@@ -70,8 +73,8 @@ const jobPluginIds = new Set<string>();
 let pluginHosts: PluginHosts | null = null;
 let pluginFailures: readonly DiscoveryIssue[] = [];
 let discoveredPlugins: readonly DiscoveredPlugin[] = [];
+const builtinIds = new Set<string>();
 let startupMirrors: ResolvedMirrorConfig | null = null;
-const enabling = new Map<string, Promise<readonly PluginSummary[]>>();
 let progressWindow: BrowserWindow | null = null;
 let mainWindow: BrowserWindow | null = null;
 let latestStatus: StartupStatus | null = null;
@@ -259,9 +262,14 @@ async function enableBuiltinPlugins(pythonVersion: string): Promise<void> {
 
   pluginFailures = discovery.issues;
   discoveredPlugins = discovery.plugins;
+  builtinIds.clear();
 
   for (const plugin of discovery.plugins) {
     jobPluginIds.add(plugin.manifest.id);
+
+    if (plugin.root === 'builtin') {
+      builtinIds.add(plugin.manifest.id);
+    }
   }
 
   for (const issue of discovery.issues) {
@@ -325,7 +333,9 @@ async function enableBuiltinPlugins(pythonVersion: string): Promise<void> {
 
 /** Hosts plus the directories discovery could not turn into a plugin. */
 function listPlugins(): readonly PluginSummary[] {
-  return mergePluginList(pluginHosts?.list() ?? [], pluginFailures);
+  return mergePluginList(pluginHosts?.list() ?? [], pluginFailures).map(
+    (summary) => ({ ...summary, builtin: builtinIds.has(summary.id) }),
+  );
 }
 
 /** One public method call, validated before it reaches the lifecycle. */
@@ -363,24 +373,42 @@ function findUserPlugin(id: string): DiscoveredPlugin {
   return plugin;
 }
 
-/**
- * Enabling a user plugin is two operations with one failure story: build its
- * environment first (so a missing dependency is reported before any plugin code
- * runs), then let the host table activate it. The backend process starts on the
- * first method call, so an enabled plugin with no traffic costs no process.
- */
-async function enableUserPlugin(
-  request: unknown,
-): Promise<readonly PluginSummary[]> {
-  const id = pluginIdFromRequest(request);
-
-  return oncePerId(enabling, id, () => performEnable(id));
+function findUserManifest(id: string): PluginManifest {
+  return findUserPlugin(id).manifest;
 }
 
-async function performEnable(
+/**
+ * Installs a plugin package the user picked and makes it visible as PENDING.
+ * The runtime still only runs it after an explicit `enabled`.
+ */
+async function installUserPlugin(): Promise<readonly PluginSummary[]> {
+  const picked = await dialog.showOpenDialog({
+    title: 'Choose a plugin directory',
+    properties: ['openDirectory'],
+  });
+
+  if (picked.canceled || picked.filePaths[0] === undefined) {
+    return listPlugins();
+  }
+
+  return installPickedPlugin(picked.filePaths[0], {
+    pluginsRoot: hostPaths().userPluginsRoot,
+    install: installPluginDirectory,
+    discovered: () => discoveredPlugins,
+    addDiscovered: (manifest) => {
+      discoveredPlugins = [...discoveredPlugins, { manifest, root: 'user' }];
+    },
+    jobIds: jobPluginIds,
+    hosts: () => pluginHosts,
+    addUserBackend,
+    list: listPlugins,
+  });
+}
+
+async function provisionUserPlugin(
   id: string,
-): Promise<readonly PluginSummary[]> {
-  const plugin = findUserPlugin(id);
+  manifest: PluginManifest,
+): Promise<void> {
   const hosts = pluginHosts;
   const mirrors = startupMirrors;
 
@@ -389,54 +417,57 @@ async function performEnable(
   }
 
   const host = hostPaths();
-  const plan = planUserEnable(plugin.manifest);
+  const backendDirectory = join(manifest.directory, 'backend');
+  const tempDir = await mkdtemp(join(app.getPath('userData'), 'plugin-env-'));
 
-  if (plan.provision) {
-    const backendDirectory = join(plugin.manifest.directory, 'backend');
-    const tempDir = await mkdtemp(join(app.getPath('userData'), 'plugin-env-'));
-    try {
-      await provisionPluginEnvironment({
-        paths: resolvePaths(),
-        envRoot: host.pluginEnvsRoot,
-        id,
-        importPaths: [host.hostBackendRoot, backendDirectory],
-        requirements: readPluginRequirements(id, backendDirectory),
-        tempDir,
-        mirrors,
-      });
-    } finally {
-      await rm(tempDir, { recursive: true, force: true });
-    }
+  try {
+    await provisionPluginEnvironment({
+      paths: resolvePaths(),
+      envRoot: host.pluginEnvsRoot,
+      id,
+      importPaths: [host.hostBackendRoot, backendDirectory],
+      requirements: readPluginRequirements(id, backendDirectory),
+      tempDir,
+      mirrors,
+    });
+  } finally {
+    await rm(tempDir, { recursive: true, force: true });
   }
-
-  await hosts.enable(id);
-
-  return listPlugins();
 }
 
-/** Disable first, then close the process: a closed process cannot answer. */
+const userPlugins = new UserPluginController(findUserManifest, {
+  provision: provisionUserPlugin,
+  enableHost: async (id) => {
+    const hosts = pluginHosts;
+
+    if (hosts === null) {
+      throw new BackendError(
+        'core/not-ready',
+        'the plugin hosts are not enabled',
+      );
+    }
+
+    await hosts.enable(id);
+  },
+  disableHost: async (id) => {
+    if (pluginHosts !== null) {
+      await pluginHosts.disable(id);
+    }
+  },
+  stopBackend: stopPluginBackend,
+  list: listPlugins,
+});
+
+async function enableUserPlugin(
+  request: unknown,
+): Promise<readonly PluginSummary[]> {
+  return userPlugins.enable(pluginIdFromRequest(request));
+}
+
 async function disableUserPlugin(
   request: unknown,
 ): Promise<readonly PluginSummary[]> {
-  const id = pluginIdFromRequest(request);
-
-  findUserPlugin(id);
-
-  // An enable that is still building the environment must settle first: its
-  // `uv venv --clear` and the disable's process stop would otherwise race.
-  const pending = enabling.get(id);
-
-  if (pending !== undefined) {
-    await pending.catch(() => undefined);
-  }
-
-  if (pluginHosts !== null) {
-    await pluginHosts.disable(id);
-  }
-
-  await stopPluginBackend(id);
-
-  return listPlugins();
+  return userPlugins.disable(pluginIdFromRequest(request));
 }
 
 /**
@@ -596,6 +627,18 @@ ipcMain.handle('plugin:enable', (_event, request: unknown) =>
 ipcMain.handle('plugin:disable', (_event, request: unknown) =>
   asResult(() => disableUserPlugin(request)),
 );
+
+ipcMain.handle('plugin:folder', () =>
+  asResult(async () => {
+    const root = hostPaths().userPluginsRoot;
+
+    await mkdir(root, { recursive: true });
+
+    return shell.openPath(root);
+  }),
+);
+
+ipcMain.handle('plugin:install', () => asResult(() => installUserPlugin()));
 
 // The startup window asks for the latest status after it subscribes, because the
 // run may have started before its page finished loading.
