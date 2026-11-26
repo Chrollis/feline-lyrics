@@ -15,9 +15,13 @@ import {
 import { asResult, parsePluginCall } from './plugin-ipc.js';
 import { mergePluginList } from './plugin-list.js';
 import {
+  oncePerId,
+  planUserEnable,
+  readPluginRequirements,
+} from './plugin-enable.js';
+import {
   mirrorConfigPath,
   provisionPluginEnvironment,
-  readRequirements,
   type ResolvedMirrorConfig,
 } from '@felyrics/toolchain';
 import { APP_ENTRY_URL } from './app-assets.js';
@@ -67,6 +71,7 @@ let pluginHosts: PluginHosts | null = null;
 let pluginFailures: readonly DiscoveryIssue[] = [];
 let discoveredPlugins: readonly DiscoveredPlugin[] = [];
 let startupMirrors: ResolvedMirrorConfig | null = null;
+const enabling = new Map<string, Promise<readonly PluginSummary[]>>();
 let progressWindow: BrowserWindow | null = null;
 let mainWindow: BrowserWindow | null = null;
 let latestStatus: StartupStatus | null = null;
@@ -143,7 +148,8 @@ function withDeadline<T>(work: Promise<T>): Promise<T> {
 }
 
 /** Runs the environment check, then opens the real window once it verifies. */
-async function start(force = false): Promise<void> {  if (starting) {
+async function start(force = false): Promise<void> {
+  if (starting) {
     return;
   }
 
@@ -153,6 +159,9 @@ async function start(force = false): Promise<void> {  if (starting) {
     // A retry replaces the host table; stopping the previous hosts first is
     // what keeps the old utility processes from piling up behind the new one.
     await shutdownPlugins();
+    // The pool outlives the host table; close it too, or a pool that answered
+    // a ping before Retry keeps its Python processes until the app exits.
+    await shutdownBackend();
 
     const userDataDir = app.getPath('userData');
     let mirrors;
@@ -259,7 +268,7 @@ async function enableBuiltinPlugins(pythonVersion: string): Promise<void> {
     console.error('[plugin]', issue.directory, issue.code, issue.message);
   }
 
-  configureBackends({
+  await configureBackends({
     host: hostPaths(),
     // A builtin plugin without a python half contributes no process to the
     // group; a user plugin gets a process only when its environment exists.
@@ -364,6 +373,13 @@ async function enableUserPlugin(
   request: unknown,
 ): Promise<readonly PluginSummary[]> {
   const id = pluginIdFromRequest(request);
+
+  return oncePerId(enabling, id, () => performEnable(id));
+}
+
+async function performEnable(
+  id: string,
+): Promise<readonly PluginSummary[]> {
   const plugin = findUserPlugin(id);
   const hosts = pluginHosts;
   const mirrors = startupMirrors;
@@ -373,21 +389,24 @@ async function enableUserPlugin(
   }
 
   const host = hostPaths();
-  const backendDirectory = join(plugin.manifest.directory, 'backend');
-  const tempDir = await mkdtemp(join(app.getPath('userData'), 'plugin-env-'));
+  const plan = planUserEnable(plugin.manifest);
 
-  try {
-    await provisionPluginEnvironment({
-      paths: resolvePaths(),
-      envRoot: host.pluginEnvsRoot,
-      id,
-      importPaths: [host.hostBackendRoot, backendDirectory],
-      requirements: readRequirements(backendDirectory),
-      tempDir,
-      mirrors,
-    });
-  } finally {
-    await rm(tempDir, { recursive: true, force: true });
+  if (plan.provision) {
+    const backendDirectory = join(plugin.manifest.directory, 'backend');
+    const tempDir = await mkdtemp(join(app.getPath('userData'), 'plugin-env-'));
+    try {
+      await provisionPluginEnvironment({
+        paths: resolvePaths(),
+        envRoot: host.pluginEnvsRoot,
+        id,
+        importPaths: [host.hostBackendRoot, backendDirectory],
+        requirements: readPluginRequirements(id, backendDirectory),
+        tempDir,
+        mirrors,
+      });
+    } finally {
+      await rm(tempDir, { recursive: true, force: true });
+    }
   }
 
   await hosts.enable(id);
@@ -402,6 +421,14 @@ async function disableUserPlugin(
   const id = pluginIdFromRequest(request);
 
   findUserPlugin(id);
+
+  // An enable that is still building the environment must settle first: its
+  // `uv venv --clear` and the disable's process stop would otherwise race.
+  const pending = enabling.get(id);
+
+  if (pending !== undefined) {
+    await pending.catch(() => undefined);
+  }
 
   if (pluginHosts !== null) {
     await pluginHosts.disable(id);
