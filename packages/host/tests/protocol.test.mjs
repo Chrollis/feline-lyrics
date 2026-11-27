@@ -17,6 +17,12 @@ const reply = (body) => JSON.stringify({ v: 1, ...body }) + '\\n';
 
 const lines = createInterface({ input: process.stdin });
 
+// A backend that ignores EOF: only the kill path can stop it, so close() has to
+// fall back instead of waiting forever.
+if (process.argv.includes('--ignore-eof')) {
+  setInterval(() => {}, 1_000);
+}
+
 // A backend that speaks another version: the client must not read the rest of
 // the line as if the format were the one it knows.
 if (process.argv.includes('--stale-version')) {
@@ -180,6 +186,20 @@ async function until(predicate, timeoutMs = 2000) {
     }
 
     await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+}
+
+function isAlive(pid) {
+  try {
+    process.kill(pid, 0);
+
+    return true;
+  } catch (error) {
+    if (error.code === 'ESRCH') {
+      return false;
+    }
+
+    throw error;
   }
 }
 
@@ -490,4 +510,257 @@ test('close waits for the exit code', async () => {
   await withService({}, async (client) => {
     assert.equal(await client.close(), 0);
   });
+});
+
+test('kills a backend that ignores EOF within the close deadline', async () => {
+  const stopErrors = [];
+
+  await withService(
+    {
+      extraArgs: ['--ignore-eof'],
+      closeTimeoutMs: 100,
+      killTimeoutMs: 5_000,
+      onStopError: (error) => stopErrors.push(error),
+    },
+    async (client) => {
+      const pending = client.request('hang');
+      const started = Date.now();
+      const [error, code] = await Promise.all([
+        pending.then(
+          () => null,
+          (reason) => reason,
+        ),
+        client.close(),
+      ]);
+      const elapsed = Date.now() - started;
+
+      // The pending request hears why it will never be answered, and close
+      // returns a code or null instead of hanging on a process that ignores
+      // stdin.
+      assert.ok(error instanceof ToolchainError);
+      assert.equal(error.code, 'backend/unavailable');
+      assert.match(error.message, /the service is closing/);
+      assert.ok(elapsed < 5_000, `close took ${elapsed} ms`);
+      assert.ok(code === null || typeof code === 'number');
+      assert.deepEqual(stopErrors, []);
+    },
+  );
+});
+
+test('assigns the job the spawned pid and closes it once', async () => {
+  const assigned = [];
+  let closed = 0;
+
+  const job = {
+    assign(pid) {
+      assigned.push(pid);
+    },
+    close() {
+      closed += 1;
+    },
+  };
+
+  await withService({ createJob: () => job }, async (client) => {
+    assert.deepEqual(await client.request('alpha'), { method: 'alpha' });
+    assert.equal(assigned.length, 1);
+    assert.ok(Number.isInteger(assigned[0]) && assigned[0] > 0);
+    assert.equal(closed, 0);
+
+    await client.close();
+    assert.equal(closed, 1);
+
+    // The shutdown path and the finally block both close; the job must hear it
+    // once.
+    await client.close();
+    assert.equal(closed, 1);
+  });
+});
+
+test('reports a job factory failure and still serves', async () => {
+  const stopErrors = [];
+
+  await withService(
+    {
+      createJob: () => {
+        throw new Error('koffi is missing');
+      },
+      onStopError: (error) => stopErrors.push(error),
+    },
+    async (client) => {
+      assert.deepEqual(await client.request('alpha'), { method: 'alpha' });
+      assert.equal(stopErrors.length, 1);
+      assert.match(stopErrors[0].message, /koffi is missing/);
+
+      // A missing job is a degraded stop, not a failed start.
+      assert.equal(await client.close(), 0);
+      assert.equal(stopErrors.length, 1);
+    },
+  );
+});
+
+test('reports an assignment failure once and keeps serving', async () => {
+  const stopErrors = [];
+  let closed = 0;
+
+  const job = {
+    assign() {
+      throw new Error('assign failed');
+    },
+    close() {
+      closed += 1;
+    },
+  };
+
+  await withService(
+    { createJob: () => job, onStopError: (error) => stopErrors.push(error) },
+    async (client) => {
+      assert.deepEqual(await client.request('alpha'), { method: 'alpha' });
+      assert.equal(stopErrors.length, 1);
+      assert.match(stopErrors[0].message, /assign failed/);
+      assert.equal(closed, 1);
+
+      assert.deepEqual(await client.request('beta'), { method: 'beta' });
+      assert.equal(await client.close(), 0);
+      assert.equal(closed, 1);
+    },
+  );
+});
+
+test('reports a tree kill that returns false', async () => {
+  const stopErrors = [];
+  let backendPid;
+
+  await withService(
+    {
+      extraArgs: ['--ignore-eof'],
+      closeTimeoutMs: 50,
+      killTimeoutMs: 50,
+      killTree: async (pid) => {
+        // The fake leaves the process running: this is a real failure to kill,
+        // not a race with an exit that already happened.
+        backendPid = pid;
+
+        return false;
+      },
+      onStopError: (error) => stopErrors.push(error),
+    },
+    async (client) => {
+      try {
+        const started = Date.now();
+        const code = await client.close();
+        const elapsed = Date.now() - started;
+
+        assert.ok(code === null || typeof code === 'number');
+        assert.equal(stopErrors.length, 1);
+        assert.match(stopErrors[0].message, /tree kill failed/);
+        assert.ok(elapsed < 2_000, `close took ${elapsed} ms`);
+        assert.ok(isAlive(backendPid));
+      } finally {
+        try {
+          process.kill(backendPid, 'SIGKILL');
+        } catch {
+          // Already gone.
+        }
+      }
+    },
+  );
+});
+
+test('reports a tree kill that throws', async () => {
+  const stopErrors = [];
+  let backendPid;
+
+  await withService(
+    {
+      extraArgs: ['--ignore-eof'],
+      closeTimeoutMs: 50,
+      killTimeoutMs: 50,
+      killTree: async (pid) => {
+        backendPid = pid;
+
+        throw new Error('taskkill failed');
+      },
+      onStopError: (error) => stopErrors.push(error),
+    },
+    async (client) => {
+      try {
+        const code = await client.close();
+
+        assert.ok(code === null || typeof code === 'number');
+        assert.equal(stopErrors.length, 1);
+        assert.match(stopErrors[0].message, /taskkill failed/);
+        assert.ok(isAlive(backendPid));
+      } finally {
+        try {
+          process.kill(backendPid, 'SIGKILL');
+        } catch {
+          // Already gone.
+        }
+      }
+    },
+  );
+});
+
+test('reports a tree kill that never finishes', async () => {
+  const stopErrors = [];
+  let backendPid;
+
+  await withService(
+    {
+      extraArgs: ['--ignore-eof'],
+      closeTimeoutMs: 50,
+      killTimeoutMs: 50,
+      killTree: async (pid) => {
+        backendPid = pid;
+
+        await new Promise(() => {});
+      },
+      onStopError: (error) => stopErrors.push(error),
+    },
+    async (client) => {
+      try {
+        const started = Date.now();
+        const code = await client.close();
+        const elapsed = Date.now() - started;
+
+        assert.ok(code === null || typeof code === 'number');
+        assert.equal(stopErrors.length, 1);
+        assert.match(stopErrors[0].message, /did not finish within 50 ms/);
+        assert.ok(elapsed < 2_000, `close took ${elapsed} ms`);
+        assert.ok(isAlive(backendPid));
+      } finally {
+        try {
+          process.kill(backendPid, 'SIGKILL');
+        } catch {
+          // Already gone.
+        }
+      }
+    },
+  );
+});
+
+test('does not report a tree kill after the backend already exited', async () => {
+  const stopErrors = [];
+
+  await withService(
+    {
+      extraArgs: ['--ignore-eof'],
+      closeTimeoutMs: 50,
+      killTimeoutMs: 50,
+      killTree: async (pid) => {
+        // The kill fails, but it raced an exit that already happened, so stop
+        // succeeded.
+        process.kill(pid, 'SIGKILL');
+
+        return false;
+      },
+      onStopError: (error) => stopErrors.push(error),
+    },
+    async (client) => {
+      const code = await client.close();
+
+      assert.ok(code === null || typeof code === 'number');
+      assert.deepEqual(stopErrors, []);
+    },
+  );
 });
