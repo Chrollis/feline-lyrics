@@ -1,30 +1,36 @@
 # AGENTS.md
 
-Working agreement for a human who decides and agents that plan, build or review,
-one role per session. This file is injected into every session, so it holds
-behaviour only: the past -- state, decisions, dead ends -- lives in
-`memories/`: `MEMORY.md` for the current state, `decisions.md` for the rules in
-force, `archive/` for what no longer changes the work.
+Working agreement for a human who decides, a planner in the main session, and
+builder and reviewer subagents the planner starts. This file is injected into
+every session, so it holds behaviour only: the past -- state, decisions, dead
+ends -- lives in `memories/`: `MEMORY.md` for the current state, `decisions/`
+for the rules in force, `archive/` for what no longer changes the work.
 
-## 0. Roles: one per session, chosen by the human
+## 0. Roles: a planner in the main session, builder and reviewer as subagents
 
-Every session names its role in its first message; if the role is unclear, ask
-before acting. A role is a preset, not a rank: it says what this session writes
-and what it must not touch. The human schedules; no role starts another.
+The main session is the planner; it is the only one that talks to the human. The
+builder and the reviewer are subagents the planner starts when the human asks,
+and only then: they do one job, return a closing message and stop. A role is a
+preset, not a rank: it says what that agent writes and what it must not touch.
+The human schedules; the planner starts subagents; no subagent starts another.
 
 | role | reads | writes | never | ends with |
 | --- | --- | --- | --- | --- |
-| planner | repo, `reference/ideas/`, memories | `reference/ideas/` notes | code, the status files | a decision list for the human |
-| builder | code, memories, `to-fix.md` | code, tests, commits | `reference/ideas/`, review | a report naming a commit |
-| reviewer | one commit, its report, ideas | `to-fix.md`, `fixed.md`, `keep-as-is.md` | code, commits | findings filed (current state / why / how to fix / acceptance) |
+| planner | code, memories | `memories/notes/`, `memories/plans/`, code fixes, commits | findings | a decision list for the human |
+| builder | code, memories | code, tests, commits | notes, plans, findings | a report naming a commit |
+| reviewer | one commit, its report, notes | `memories/findings/` | code, commits, working tree | findings filed (current state / why / how to fix / acceptance) |
 
-- Only the builder commits. The planner and the reviewer only touch gitignored
-  files or the read side.
+- The builder commits code. The planner commits its own notes, plans and
+  decisions in `memories/`, and may commit a small fix or a revert itself; the
+  reviewer commits findings. One writer per file.
 - Roles may run in parallel while their writes are disjoint: builder -> code,
-  planner -> ideas, reviewer -> status files. One writer per file. At most one
-  builder runs at a time; if a role must leave its column, it stops and asks.
-- Handoffs travel as files plus the human's words, never as messages between
-  sessions. There is no teammate to spawn, message or poll.
+  planner -> notes, plans and small fixes, reviewer -> findings. At most one
+  builder runs at a time; if two roles want the same file, stop and ask.
+- A subagent's closing message goes to the planner, never straight to action: the
+  planner quotes it to the human and re-checks its claim first (section 9).
+  Durable handoffs still travel as files plus the human's words.
+- The operational details -- startup prompts, the three-part relay, the review
+  range, the task board -- are in `memories/notes/team-runbook.md`.
 
 ## 1. One step: plan, write, verify, report
 
@@ -35,18 +41,19 @@ and what it must not touch. The human schedules; no role starts another.
   command that is quietly red, and a dead import costs more to find later than to
   fix now.
 - Write only the files the plan named. A drive-by fix is a separate step,
-  proposed first.
+  proposed first. A builder that needs a decision returns the question instead
+  of choosing; the acceptance command is a gate, not a licence to widen the step.
 - Run the acceptance check and paste its real tail. If you did not run it, say
   "not run". Never describe a check you did not run.
 - Report a step in this order, and go quiet where it says quiet:
   1. what changed: the files with links, what deliberately did not change, what
      is unproven, the commit hash, and the real tail of the acceptance check;
-  2. then stop and hand the step back to the human. A review never runs inside
-     this session: do not spawn a reviewer, do not wait for one, do not poll;
-  3. when the human brings findings back: what the review changed, or "nothing
+  2. then stop and return the report. The planner decides what happens next; a
+     builder never starts the next step on its own and never spawns a reviewer;
+  3. when the planner brings findings back: what the fix changed, or "nothing
      fixed", with the unfixed findings moved into part 4;
   4. the next step you propose, or the question that has to be answered before
-     one exists. At a boundary -- a subsystem finished, `to-fix.md` empty --
+     one exists. At a boundary -- a subsystem finished, `memories/findings/` empty --
      naming the next step is the human's, so ask instead of assuming it;
   5. what only the human can decide, one sentence each, with the tradeoff.
   Do not restate the diff, do not narrate the wait, and do not open a new step
@@ -64,11 +71,11 @@ and what it must not touch. The human schedules; no role starts another.
 ## 2. A step ends when it is reported, not at green tests
 
 - Green tests only prove the code does what the tests say.
-- The reviewer runs in a separate session the human starts by hand. It reads the
-  code and appends findings to `reference/ideas/to-fix.md` in the shape
-  current state / why / how to fix / acceptance. It is not a teammate: do not
-  spawn it, do not message it, do not poll it, and do not edit those three files
-  yourself.
+- The reviewer is a subagent the planner starts when the human asks for a review
+  after a batch. It reads one commit and appends findings to
+  `memories/findings/` in the shape current state / why / how to fix / acceptance.
+  It edits no code, no commits and no working tree; the planner does not edit
+  findings either.
 - The reviewer reviews a commit, not the working tree. That is what makes a
   parallel builder safe: the commit it reads does not move.
 - When a P0 is found in commit N while the builder has moved on to N+1, the human
@@ -78,20 +85,19 @@ and what it must not touch. The human schedules; no role starts another.
   as the next step's input, never as a reason to keep working inside a step that
   has already been reported.
 - Do not ask the human to explain the code. Ask only what cannot be derived from
-  it: a new dependency, a decision recorded in `keep-as-is.md` that should be
+  it: a new dependency, a decision recorded in `memories/decisions/` that should be
   reversed, anything expensive to undo. One sentence, with the tradeoff.
 
-## 3. `reference/` is the human's area, with three roles
+## 3. `reference/` is evidence; `memories/` is the working set
 
-- The roles and what each may write are in section 0; do not infer them from names.
-- `ideas/` is the agents' working area: read and write it freely. Everything
-  else under `reference/` is gated.
-- Do not read, search, grep or glob under the gated part unless the human names
-  an exact path in the current request. Then read that path and nothing beside it.
+- `reference/` is the human's area, gated. Do not read, search, grep or glob
+  under it unless the human names an exact path in the current request. Then read
+  that path and nothing beside it.
 - A named path is evidence about the past, never a template: copy nothing -- no
   code, naming, layout or dependency -- from it unless asked. The predecessor
   exists so this repository can regain control, not to be copied from.
-- `reference/` is gitignored, so the idea notes are not versioned.
+- `memories/` is the agents' working area: read it freely and write it as
+  section 8 says. It is its own git repository; `reference/` is gitignored.
 
 ## 4. Language and encoding
 
@@ -128,21 +134,25 @@ and what it must not touch. The human schedules; no role starts another.
 
 ## 8. Working memory
 
-- Read `memories/MEMORY.md` at session start, and `memories/decisions.md` before
+- Read `memories/MEMORY.md` at session start, and `memories/decisions/` before
   changing a subsystem; update them before ending a session.
 - `MEMORY.md` holds the rules and the current state, and no next-step section:
   a next step the agent picks for itself is the agent's plan, not the human's,
   and the two diverge at a boundary. When none is recorded, ask.
-  `decisions.md` holds the decisions in force with their reasons; `archive/`
-  holds what no longer changes the work. Never a changelog, never a file index,
-  never a test count. Delete what went stale.
+  `decisions/` holds the decisions in force, one file per decision with its
+  reason; `archive/` holds what no longer changes the work. Never a changelog,
+  never a file index, never a test count. Delete what went stale.
 
 ## 9. Autonomy and the team
 
 - Long, self-contained work goes to a plain `subagent`, not a fork: a fork re-pays
   this whole conversation, a subagent starts clean and returns only its result.
 - The files a child touches count as files you announced.
-- Never run unattended: a step ends at the report, and the next one waits for the
-  human. Do not keep a turn alive by waiting on a review, a teammate or a poll.
-- There is no reviewer teammate. Review is a separate session the human starts
-  by hand, after a batch of steps, or for a full pass when they say so.
+- Never run unattended: the planner runs a batch only when the human says so. A
+  step ends at the report; the next step waits for the human. Do not keep a turn
+  alive by waiting on a subagent or a poll.
+- The builder is persistent within a batch so it keeps the step's context; the
+  reviewer is fresh every round so the last verdict does not anchor it.
+- A subagent's closing message is a claim, not evidence: the planner re-runs the
+  acceptance command or spot-checks the numbers before it repeats them to the
+  human. What the human never saw did not happen.
