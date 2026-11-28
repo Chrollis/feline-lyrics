@@ -141,6 +141,17 @@ async function setup(toolchain) {
     fail(`cannot use ${mirrorsPath}: ${error.code ?? ''} ${error.message}`);
   }
 
+  // Reclaim what a killed CLI run left before asking for new scratch.
+  try {
+    await toolchain.ensureOwnedTempRoot(paths.tempDir);
+    await toolchain.clearStaleTempEntries(
+      toolchain.tempRoleRoot(paths.tempDir, 'cli'),
+    );
+    await toolchain.clearStaleTempEntries(paths.tempDir);
+  } catch (error) {
+    fail(`cannot clean ${paths.tempDir}: ${error.code ?? ''} ${error.message}`);
+  }
+
   // The scratch directory is the caller's: the toolchain never remembers it,
   // so a killed run cannot leave a directory behind that nobody owns.
   const marker = await toolchain.withTempDir('felyrics-', (tempDir) =>
@@ -159,6 +170,23 @@ async function setup(toolchain) {
 
   console.log(`ready: uv ${marker.uv}, python ${marker.python}`);
   console.log(`imports: ${marker.imports.split('\n').join(', ')}`);
+}
+
+async function clean(toolchain) {
+  let residue;
+
+  try {
+    residue = await toolchain.cleanTempResidue(paths.tempDir);
+  } catch (error) {
+    fail(`cannot clean ${paths.tempDir}: ${error.code ?? ''} ${error.message}`);
+  }
+
+  console.log(
+    `cleaned: ${residue.cleaned.length === 0 ? 'none' : residue.cleaned.join(', ')}`,
+  );
+  console.log(
+    `legacy: ${residue.legacy.length === 0 ? 'none' : residue.legacy.join(', ')}`,
+  );
 }
 
 async function doctor(toolchain) {
@@ -206,9 +234,11 @@ if (args[0] === '--setup') {
   await setup(toolchain);
 } else if (args[0] === '--doctor') {
   await doctor(toolchain);
+} else if (args[0] === '--clean') {
+  await clean(toolchain);
 } else if (args.length === 0) {
   console.error(
-    'usage: npm run python -- --setup | --doctor | <python arguments...>',
+    'usage: npm run python -- --setup | --doctor | --clean | <python arguments...>',
   );
   process.exitCode = 1;
 } else {
