@@ -229,12 +229,6 @@ async function start(force = false): Promise<void> {
 
     appRoots.jobsRoot = join(host.cacheDir, 'jobs');
     const appTempDir = tempRoleRoot(host.tempDir, 'app');
-    console.log(`[paths] cacheDir: ${host.cacheDir}`);
-    console.log(`[paths] tempDir: ${host.tempDir}`);
-    console.log(`[paths] appTempDir: ${appTempDir}`);
-    console.log(`[paths] backendRoot: ${host.backendRoot}`);
-    console.log(`[paths] pluginEnvsRoot: ${host.pluginEnvsRoot}`);
-    console.log(`[paths] userPluginsRoot: ${host.userPluginsRoot}`);
 
     try {
       await ensureOwnedTempRoot(host.tempDir);
