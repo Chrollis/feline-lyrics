@@ -11,6 +11,7 @@ import {
   assertWritableRoots,
   backendPaths,
   defaultSettings,
+  ensureSettingsFile,
   loadSettings,
   resolveSettingsPath,
   type Settings,
@@ -65,6 +66,7 @@ export async function loadHostPaths(): Promise<HostPaths> {
   const inputs = hostPathInputs();
   const settingsInputsValue = settingsInputs();
   const file = hostSettingsPath();
+  await ensureSettingsFile(file);
   const settings = await loadSettings(file);
   const defaults = defaultSettings(settingsInputsValue);
   const merged: Required<Settings> = {

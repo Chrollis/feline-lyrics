@@ -1,5 +1,5 @@
 import { statSync } from 'node:fs';
-import { readFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { isAbsolute, join, resolve, sep, win32 } from 'node:path';
 
 import { ToolchainError } from '../errors.js';
@@ -29,12 +29,14 @@ export interface SettingsInputs {
 }
 
 const DOCUMENT = 'settings.json';
-const SETTING_KEYS = new Set([
+const SETTING_KEYS = [
   'backendRoot',
   'cacheDir',
   'tempDir',
   'userPluginsRoot',
-]);
+] as const;
+const SETTING_KEY_SET = new Set<string>(SETTING_KEYS);
+type SettingKey = (typeof SETTING_KEYS)[number];
 
 function invalid(key: string | undefined, message: string): never {
   throw new ToolchainError('settings/invalid', message, {
@@ -217,29 +219,9 @@ export function defaultSettings(inputs: SettingsInputs): Required<Settings> {
   };
 }
 
-/**
- * Reads `settings.json`. A missing file means "all defaults"; a present file is
- * validated strictly, because a typo that silently fell back would write state
- * somewhere the user did not choose.
- */
-export async function loadSettings(path: string): Promise<Settings> {
-  let text: string;
-
-  try {
-    text = await readFile(path, 'utf8');
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
-      return {};
-    }
-
-    throw error;
-  }
-
+/** Parses the file body once, with the validation both entry points share. */
+function parseSettings(body: string): Record<string, unknown> {
   let parsed: unknown;
-
-  // Notepad and PowerShell both like a UTF-8 BOM; JSON.parse does not. Strip one
-  // leading marker, the same way mirror-config.ts reads its file.
-  const body = text.replace(/^\uFEFF/, '');
 
   try {
     parsed = JSON.parse(body);
@@ -252,11 +234,19 @@ export async function loadSettings(path: string): Promise<Settings> {
   }
 
   for (const key of Object.keys(parsed)) {
-    if (!SETTING_KEYS.has(key)) {
+    if (!SETTING_KEY_SET.has(key)) {
       invalid(key, `unknown key ${key} in ${DOCUMENT}`);
     }
   }
 
+  return parsed;
+}
+
+/**
+ * Converts a valid document to the four optional roots. `null` is the file's
+ * explicit "use the build default", so it is skipped like an omitted key.
+ */
+function settingsFrom(parsed: Record<string, unknown>): Settings {
   const settings: {
     backendRoot?: string;
     cacheDir?: string;
@@ -264,24 +254,93 @@ export async function loadSettings(path: string): Promise<Settings> {
     userPluginsRoot?: string;
   } = {};
 
-  if (parsed.backendRoot !== undefined) {
-    settings.backendRoot = absolutePath(parsed.backendRoot, 'backendRoot');
-  }
+  for (const key of SETTING_KEYS) {
+    const value = parsed[key];
 
-  if (parsed.cacheDir !== undefined) {
-    settings.cacheDir = absolutePath(parsed.cacheDir, 'cacheDir');
-  }
+    if (value === undefined || value === null) {
+      continue;
+    }
 
-  if (parsed.tempDir !== undefined) {
-    settings.tempDir = absolutePath(parsed.tempDir, 'tempDir');
-  }
-
-  if (parsed.userPluginsRoot !== undefined) {
-    settings.userPluginsRoot = absolutePath(
-      parsed.userPluginsRoot,
-      'userPluginsRoot',
-    );
+    settings[key] = absolutePath(value, key);
   }
 
   return settings;
+}
+
+function nullSettings(): Record<SettingKey, null> {
+  return {
+    backendRoot: null,
+    cacheDir: null,
+    tempDir: null,
+    userPluginsRoot: null,
+  };
+}
+
+async function readSettings(
+  path: string,
+): Promise<Record<string, unknown> | null> {
+  let text: string;
+
+  try {
+    text = await readFile(path, 'utf8');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+      return null;
+    }
+
+    throw error;
+  }
+
+  // Notepad and PowerShell both like a UTF-8 BOM; JSON.parse does not. Strip one
+  // leading marker, the same way mirror-config.ts reads its file.
+  return parseSettings(text.replace(/^\uFEFF/, ''));
+}
+
+/**
+ * Reads `settings.json`. A missing file means "all defaults"; a present file is
+ * validated strictly, because a typo that silently fell back would write state
+ * somewhere the user did not choose.
+ */
+export async function loadSettings(path: string): Promise<Settings> {
+  const parsed = await readSettings(path);
+
+  return parsed === null ? {} : settingsFrom(parsed);
+}
+
+/**
+ * Makes an existing settings file complete without changing any value it already
+ * has. A missing file gets the four null defaults so a user has something to
+ * edit; an invalid file throws before anything is written.
+ */
+export async function ensureSettingsFile(path: string): Promise<void> {
+  const parsed = await readSettings(path);
+
+  if (parsed === null) {
+    await writeFile(
+      path,
+      `${JSON.stringify(nullSettings(), null, 2)}\n`,
+      'utf8',
+    );
+    return;
+  }
+
+  // Validate every present value before thinking about missing keys; an invalid
+  // file must not be rewritten in any way.
+  settingsFrom(parsed);
+
+  const missing = SETTING_KEYS.filter((key) => !Object.hasOwn(parsed, key));
+
+  if (missing.length === 0) {
+    return;
+  }
+
+  const complete: Record<SettingKey, unknown> = { ...nullSettings() };
+
+  for (const key of SETTING_KEYS) {
+    if (Object.hasOwn(parsed, key)) {
+      complete[key] = parsed[key];
+    }
+  }
+
+  await writeFile(path, `${JSON.stringify(complete, null, 2)}\n`, 'utf8');
 }
