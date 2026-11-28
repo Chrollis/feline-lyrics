@@ -9,6 +9,8 @@ export type ToolchainErrorCode =
   | 'python/checksum-failed'
   | 'python/version-mismatch'
   | 'mirrors/invalid'
+  | 'settings/invalid'
+  | 'temp/unowned'
   | 'backend/not-provisioned'
   | 'backend/unavailable'
   | 'backend/timeout'

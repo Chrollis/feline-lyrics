@@ -1,6 +1,6 @@
 import { app, BrowserWindow, dialog, ipcMain, net, shell, utilityProcess } from 'electron';
 import type { OpenDialogOptions } from 'electron';
-import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import {
@@ -20,8 +20,12 @@ import {
   readPluginRequirements,
 } from './plugin-enable.js';
 import {
+  clearTempDir,
   mirrorConfigPath,
   provisionPluginEnvironment,
+  ToolchainError,
+  withTempDir,
+  type ReadyMarker,
   type ResolvedMirrorConfig,
 } from '@felyrics/toolchain';
 import { APP_ENTRY_URL } from './app-assets.js';
@@ -30,8 +34,10 @@ import {
   addUserBackend,
   callBackend,
   configureBackends,
-  pingBackend,
   hostPaths,
+  hostSettingsPath,
+  loadHostPaths,
+  pingBackend,
   resolvePaths,
   shutdownBackend,
   stopPluginBackend,
@@ -39,6 +45,12 @@ import {
 import { restartBuiltinHosts, shutdownHosts } from './plugin-boot.js';
 import type { PluginSummary } from '../preload/api.js';
 import { describeFailure, runStartup, type StartupStatus } from './startup.js';
+import {
+  beginStartup,
+  settleStartup,
+  withDeadline,
+  type StartupAttempt,
+} from './startup-attempt.js';
 import { loadOrCreateMirrorConfig } from './mirror-config.js';
 import { installPickedPlugin } from './plugin-install-runtime.js';
 import { installPluginDirectory } from './plugin-install.js';
@@ -61,15 +73,22 @@ const RENDERER_ROOT = join(import.meta.dirname, '../renderer');
 /** The plugin host entry, built beside this file as `out/main/utility.js`. */
 const UTILITY_ENTRY = join(import.meta.dirname, 'utility.js');
 
-/** The backend's job directories, exactly as it was told at launch. */
-const JOBS_ROOT = join(resolvePaths().cacheDir, 'jobs');
-
 /**
  * The ids a `app://job/<plugin>/<job>/<file>` URL may name. Discovery fills it
  * before the main window opens, so a stale URL cannot address a cache directory
  * whose plugin the app no longer has.
  */
 const jobPluginIds = new Set<string>();
+
+/**
+ * The protocol's view of the app. `jobsRoot` starts empty because settings are
+ * read just before startup and the protocol only serves requests after that.
+ */
+const appRoots = {
+  rendererRoot: RENDERER_ROOT,
+  jobsRoot: '',
+  pluginIds: jobPluginIds,
+};
 
 let pluginHosts: PluginHosts | null = null;
 let pluginFailures: readonly DiscoveryIssue[] = [];
@@ -80,6 +99,11 @@ let progressWindow: BrowserWindow | null = null;
 let mainWindow: BrowserWindow | null = null;
 let latestStatus: StartupStatus | null = null;
 let starting = false;
+/**
+ * The attempt whose work still owns `tempDir` and `backendRoot`. Retry waits for
+ * it instead of clearing scratch another provision is still writing.
+ */
+let currentAttempt: StartupAttempt<ReadyMarker> | null = null;
 
 function publishStatus(status: StartupStatus): void {
   latestStatus = status;
@@ -131,25 +155,8 @@ function createProgressWindow(): BrowserWindow {
 /** A dead proxy must not leave the progress window spinning forever. */
 const STARTUP_DEADLINE_MS = 10 * 60_000;
 
-function withDeadline<T>(work: Promise<T>): Promise<T> {
-  return new Promise<T>((resolve, reject) => {
-    const timer = setTimeout(() => {
-      reject(new BackendError('core/timeout', 'the startup did not finish'));
-    }, STARTUP_DEADLINE_MS);
-
-    timer.unref?.();
-    work.then(
-      (value) => {
-        clearTimeout(timer);
-        resolve(value);
-      },
-      (error: unknown) => {
-        clearTimeout(timer);
-        reject(error);
-      },
-    );
-  });
-}
+/** How long Retry waits for an aborted attempt before refusing to race it. */
+const STARTUP_STOP_WAIT_MS = 5_000;
 
 /** Runs the environment check, then opens the real window once it verifies. */
 async function start(force = false): Promise<void> {
@@ -160,12 +167,81 @@ async function start(force = false): Promise<void> {
   starting = true;
 
   try {
+    // A timed-out attempt keeps running until its abort reaches a boundary. Its
+    // scratch and backend root are still in use, so Retry must wait for it to
+    // settle before clearing tempDir or starting a second provision.
+    const previous = currentAttempt;
+
+    if (previous !== null) {
+      const stopped = await settleStartup(previous, STARTUP_STOP_WAIT_MS);
+
+      if (!stopped) {
+        publishStatus({
+          phase: 'failed',
+          code: 'core/timeout',
+          title: 'The previous startup attempt is still stopping',
+          message:
+            'Felyrics is still stopping the previous attempt; retry again in a moment.',
+          log: latestStatus?.log ?? [],
+        });
+
+        return;
+      }
+
+      if (currentAttempt === previous) {
+        currentAttempt = null;
+      }
+    }
+
     // A retry replaces the host table; stopping the previous hosts first is
     // what keeps the old utility processes from piling up behind the new one.
     await shutdownPlugins();
     // The pool outlives the host table; close it too, or a pool that answered
     // a ping before Retry keeps its Python processes until the app exits.
     await shutdownBackend();
+
+    const host = await loadHostPaths().catch((error: unknown) => {
+      const failure = describeFailure(error);
+
+      publishStatus({
+        phase: 'failed',
+        title: 'The settings file is not usable',
+        code: failure.code,
+        message: failure.message,
+        configPath: hostSettingsPath(),
+        log: latestStatus?.log ?? [],
+      });
+      throw error;
+    });
+
+    appRoots.jobsRoot = join(host.cacheDir, 'jobs');
+    console.log(`[paths] cacheDir: ${host.cacheDir}`);
+    console.log(`[paths] tempDir: ${host.tempDir}`);
+    console.log(`[paths] backendRoot: ${host.backendRoot}`);
+    console.log(`[paths] pluginEnvsRoot: ${host.pluginEnvsRoot}`);
+    console.log(`[paths] userPluginsRoot: ${host.userPluginsRoot}`);
+
+    try {
+      await clearTempDir(host.tempDir);
+    } catch (error) {
+      if (error instanceof ToolchainError) {
+        const failure = describeFailure(error);
+
+        publishStatus({
+          phase: 'failed',
+          title: 'The temp directory is not usable',
+          code: failure.code,
+          message: failure.message,
+          configPath: hostSettingsPath(),
+          log: latestStatus?.log ?? [],
+        });
+        throw error;
+      }
+
+      // A native EPERM/EBUSY here is residue we could not clear; the next
+      // operation recreates whatever it needs.
+      console.error(`[temp] could not clear ${host.tempDir}`, error);
+    }
 
     const userDataDir = app.getPath('userData');
     let mirrors;
@@ -181,6 +257,7 @@ async function start(force = false): Promise<void> {
         title: 'The mirror configuration is not usable',
         code: failure.code,
         message: failure.message,
+        configPath: mirrorConfigPath(userDataDir),
         log: latestStatus?.log ?? [],
       });
       throw error;
@@ -188,17 +265,32 @@ async function start(force = false): Promise<void> {
 
     startupMirrors = mirrors;
 
-    const marker = await withDeadline(
+    const attempt = beginStartup((signal) =>
       runStartup({
         paths: resolvePaths(),
         userDataDir,
+        tempDir: host.tempDir,
         mirrors,
         fetchImpl: net.fetch as unknown as typeof fetch,
         hostBackendRoot: hostPaths().hostBackendRoot,
         builtinPluginsRoot: hostPaths().builtinPluginsRoot,
         ...(force ? { force: true } : {}),
+        signal,
         onStatus: publishStatus,
       }),
+    );
+
+    currentAttempt = attempt;
+    void attempt.settled.then(() => {
+      if (currentAttempt === attempt) {
+        currentAttempt = null;
+      }
+    });
+
+    const marker = await withDeadline(
+      attempt.work,
+      () => attempt.controller.abort(),
+      STARTUP_DEADLINE_MS,
     ).catch((error: unknown) => {
       if (latestStatus?.phase !== 'failed') {
         const failure = describeFailure(error);
@@ -419,21 +511,21 @@ async function provisionUserPlugin(
 
   const host = hostPaths();
   const backendDirectory = join(manifest.directory, 'backend');
-  const tempDir = await mkdtemp(join(app.getPath('userData'), 'plugin-env-'));
 
-  try {
-    await provisionPluginEnvironment({
-      paths: resolvePaths(),
-      envRoot: host.pluginEnvsRoot,
-      id,
-      importPaths: [host.hostBackendRoot, backendDirectory],
-      requirements: readPluginRequirements(id, backendDirectory),
-      tempDir,
-      mirrors,
-    });
-  } finally {
-    await rm(tempDir, { recursive: true, force: true });
-  }
+  await withTempDir(
+    'plugin-env-',
+    (tempDir) =>
+      provisionPluginEnvironment({
+        paths: resolvePaths(),
+        envRoot: host.pluginEnvsRoot,
+        id,
+        importPaths: [host.hostBackendRoot, backendDirectory],
+        requirements: readPluginRequirements(id, backendDirectory),
+        tempDir,
+        mirrors,
+      }),
+    host.tempDir,
+  );
 }
 
 const userPlugins = new UserPluginController(findUserManifest, {
@@ -547,11 +639,9 @@ function createWindow(): void {
 
 if (locked) {
   app.whenReady().then(async () => {
-    serveAppProtocol({
-      rendererRoot: RENDERER_ROOT,
-      jobsRoot: JOBS_ROOT,
-      pluginIds: jobPluginIds,
-    });
+    appRoots.jobsRoot = join(hostPaths().cacheDir, 'jobs');
+
+    serveAppProtocol(appRoots);
 
     progressWindow = createProgressWindow();
     await start();
@@ -666,7 +756,10 @@ ipcMain.handle('bootstrap:open-log', async () => {
   await shell.openPath(join(app.getPath('userData'), 'logs', 'provision.log'));
 });
 ipcMain.handle('bootstrap:open-config', async () => {
-  await shell.openPath(mirrorConfigPath(app.getPath('userData')));
+  const target =
+    latestStatus?.configPath ?? mirrorConfigPath(app.getPath('userData'));
+
+  await shell.openPath(target);
 });
 
 /**

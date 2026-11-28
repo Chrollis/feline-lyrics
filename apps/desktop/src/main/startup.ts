@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, appendFile, rm } from 'node:fs/promises';
+import { mkdir, appendFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { BackendError, ManifestError } from '@felyrics/host';
@@ -9,6 +9,8 @@ import {
   isReady,
   provision,
   readReadyMarker,
+  ToolchainError,
+  withTempDir,
   type ProvisionStep,
   type ReadyMarker,
   type ResolvedMirrorConfig,
@@ -34,6 +36,8 @@ export interface StartupStatus {
   /** Present when `phase` is failed. */
   readonly code?: string;
   readonly message?: string;
+  /** The file this failure is about, when the user can edit it. */
+  readonly configPath?: string;
 }
 
 const STEP_TITLES: Record<ProvisionStep, string> = {
@@ -70,6 +74,8 @@ function progressTitle(
 export interface StartupOptions {
   readonly paths: ToolchainPaths;
   readonly userDataDir: string;
+  /** Root for per-run scratch; startup clears leftovers under it. */
+  readonly tempDir: string;
   readonly hostBackendRoot: string;
   readonly builtinPluginsRoot: string;
   /** Where the uv/python/package downloads come from, mirrors first. */
@@ -82,12 +88,18 @@ export interface StartupOptions {
   readonly fetchImpl?: typeof fetch;
   /** Rebuild even when the marker matches. */
   readonly force?: boolean;
+  /** Set when a timed-out attempt must stop before Retry starts another one. */
+  readonly signal?: AbortSignal;
   readonly onStatus: (status: StartupStatus) => void;
 }
 
 /** The line the window shows, and the line a failed install writes to disk. */
 export function describeFailure(error: unknown): { code: string; message: string } {
-  if (error instanceof ManifestError || error instanceof BackendError) {
+  if (
+    error instanceof ManifestError ||
+    error instanceof BackendError ||
+    error instanceof ToolchainError
+  ) {
     return { code: error.code, message: error.message };
   }
 
@@ -165,6 +177,7 @@ export async function runStartup(
   };
 
   try {
+    options.signal?.throwIfAborted();
     status({
       phase: 'checking',
       title: 'Checking the Python environment',
@@ -189,44 +202,47 @@ export async function runStartup(
       options.force === true ? false : await isReady(backend, marker);
 
     if (!ready) {
-      const tempDir = await mkdtemp(join(options.userDataDir, 'provision-'));
-
-      try {
-        await provision({
-          paths: options.paths,
-          tempDir,
-          requirements: environment.requirements,
-          importPaths: environment.importPaths,
-          mirrors: options.mirrors,
-          ...(options.fetchImpl === undefined ? {} : { fetchImpl: options.fetchImpl }),
-          ...(options.force === true ? { force: true } : {}),
-          onStep: (step) => {
-            lastProgress = { step: 'uv', title: '', at: 0 };
-            note(`step: ${step}`);
-            status({
-              phase: 'installing',
-              title: STEP_TITLES[step],
-              step,
-              log,
-            });
-          },
-          onProgress,
-          onOutput: (chunk) => {
-            push(chunk.trimEnd());
-
-            if (chunk.includes('\n')) {
+      await withTempDir(
+        'provision-',
+        async (tempDir) => {
+          await provision({
+            paths: options.paths,
+            tempDir,
+            requirements: environment.requirements,
+            importPaths: environment.importPaths,
+            mirrors: options.mirrors,
+            ...(options.fetchImpl === undefined ? {} : { fetchImpl: options.fetchImpl }),
+            ...(options.force === true ? { force: true } : {}),
+            ...(options.signal === undefined ? {} : { signal: options.signal }),
+            onStep: (step) => {
+              lastProgress = { step: 'uv', title: '', at: 0 };
+              note(`step: ${step}`);
               status({
                 phase: 'installing',
-                title: 'Installing the Python environment',
+                title: STEP_TITLES[step],
+                step,
                 log,
               });
-            }
-          },
-        });
-      } finally {
-        await rm(tempDir, { recursive: true, force: true });
-      }
+            },
+            onProgress,
+            onOutput: (chunk) => {
+              push(chunk.trimEnd());
+
+              if (chunk.includes('\n')) {
+                status({
+                  phase: 'installing',
+                  title: 'Installing the Python environment',
+                  log,
+                });
+              }
+            },
+          });
+        },
+        options.tempDir,
+      );
     }
+
+    options.signal?.throwIfAborted();
 
     status({
       phase: 'verifying',
@@ -238,12 +254,14 @@ export async function runStartup(
     // The install may have picked a newer 3.12 patch than the pinned constant;
     // doctor trusts the marker for the version, not a number in the source.
     const current = await readReadyMarker(backend);
+    options.signal?.throwIfAborted();
     const report = await doctor(options.paths, {
       requirements: environment.requirements,
       importPaths: environment.importPaths,
       plugins: environment.plugins,
       ...(current === null ? {} : { pythonVersion: current.python }),
     });
+    options.signal?.throwIfAborted();
 
     if (!report.ok) {
       const failed = report.checks.find((check) => !check.ok);
@@ -271,13 +289,17 @@ export async function runStartup(
 
     push(`${failure.code}: ${failure.message}`);
     await appendLog(options.userDataDir, log);
-    status({
-      phase: 'failed',
-      title: 'The Python environment is not ready',
-      code: failure.code,
-      message: failure.message,
-      log,
-    });
+
+    if (options.signal?.aborted !== true) {
+      status({
+        phase: 'failed',
+        title: 'The Python environment is not ready',
+        code: failure.code,
+        message: failure.message,
+        log,
+      });
+    }
+
     throw error;
   }
 }
