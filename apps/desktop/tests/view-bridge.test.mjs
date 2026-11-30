@@ -3,6 +3,11 @@ import { test } from 'node:test';
 
 import {
   BRIDGE_VERSION,
+  HELLO_TIMEOUT_MS,
+  LOAD_GRACE_MS,
+  MAX_MESSAGE_BYTES,
+  READY_TIMEOUT_MS,
+  createViewBridge,
   initEnvelope,
   isHello,
   isOwnPublicMethod,
@@ -150,4 +155,393 @@ test('responses keep the request id and an optional error payload', () => {
       },
     },
   );
+});
+
+function fakeEnvironment() {
+  const listeners = new Set();
+  const timers = new Map();
+  let nextTimer = 1;
+
+  return {
+    environment: {
+      addEventListener(type, listener) {
+        if (type === 'message') {
+          listeners.add(listener);
+        }
+      },
+      removeEventListener(type, listener) {
+        if (type === 'message') {
+          listeners.delete(listener);
+        }
+      },
+      setTimeout(handler, timeoutMs) {
+        const handle = nextTimer;
+        nextTimer += 1;
+        timers.set(handle, { handler, timeoutMs });
+        return handle;
+      },
+      clearTimeout(handle) {
+        timers.delete(handle);
+      },
+    },
+    listeners,
+    timers,
+    fire(data, source, origin) {
+      for (const listener of [...listeners]) {
+        listener({ data, source, origin });
+      }
+    },
+    delays() {
+      return [...timers.values()].map((timer) => timer.timeoutMs);
+    },
+    advance(ms) {
+      for (const [handle, timer] of [...timers]) {
+        if (timer.timeoutMs <= ms) {
+          timers.delete(handle);
+          timer.handler();
+        }
+      }
+    },
+  };
+}
+
+function fakeIframe() {
+  const loadListeners = new Set();
+  const posted = [];
+  const contentWindow = {
+    postMessage(data, targetOrigin, transfer) {
+      posted.push({ data, targetOrigin, transfer });
+    },
+  };
+  const iframe = {
+    src: 'about:blank',
+    contentWindow,
+    addEventListener(type, listener) {
+      if (type === 'load') {
+        loadListeners.add(listener);
+      }
+    },
+    removeEventListener(type, listener) {
+      if (type === 'load') {
+        loadListeners.delete(listener);
+      }
+    },
+  };
+
+  return {
+    iframe,
+    posted,
+    loadListeners,
+    load() {
+      for (const listener of [...loadListeners]) {
+        listener();
+      }
+    },
+  };
+}
+
+function makeBridge() {
+  const environment = fakeEnvironment();
+  const frame = fakeIframe();
+  const errors = [];
+  const ready = [];
+  const calls = [];
+  const bridge = createViewBridge({
+    iframe: frame.iframe,
+    pluginId: PLUGIN_ID,
+    viewId: VIEW_ID,
+    methods: () => METHODS,
+    call: async (request) => {
+      calls.push(request);
+      return { ok: true, value: { pong: true } };
+    },
+    onReady: () => ready.push(true),
+    onError: (message) => errors.push(message),
+    environment: environment.environment,
+  });
+
+  return { bridge, environment, frame, errors, ready, calls };
+}
+
+function sayHello(environment, frame) {
+  environment.fire(
+    { v: 1, kind: 'hello' },
+    frame.iframe.contentWindow,
+    'plugin://felyrics.media',
+  );
+}
+
+async function waitFor(predicate, label) {
+  const deadline = Date.now() + 2_000;
+
+  while (Date.now() < deadline) {
+    if (predicate()) {
+      return;
+    }
+
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+
+  assert.fail(`timed out waiting for ${label}`);
+}
+
+async function settledBridge() {
+  const setup = makeBridge();
+  sayHello(setup.environment, setup.frame);
+
+  const init = setup.frame.posted[0];
+  const port = init.transfer[0];
+  const replies = [];
+
+  port.onmessage = (event) => replies.push(event.data);
+  port.start();
+  port.postMessage({ v: 1, kind: 'ready', token: init.data.token });
+  await waitFor(() => setup.ready.length === 1, 'ready');
+
+  return { ...setup, port, replies };
+}
+
+test('a hello from another window or another origin is ignored', () => {
+  const { bridge, environment, frame } = makeBridge();
+
+  environment.fire({ v: 1, kind: 'hello' }, {}, 'plugin://felyrics.media');
+  environment.fire(
+    { v: 1, kind: 'hello' },
+    frame.iframe.contentWindow,
+    'plugin://someone.else',
+  );
+
+  assert.deepEqual(frame.posted, []);
+  assert.equal(environment.listeners.size, 1);
+  assert.deepEqual(environment.delays(), [HELLO_TIMEOUT_MS]);
+
+  sayHello(environment, frame);
+
+  assert.equal(frame.posted.length, 1);
+  assert.equal(environment.listeners.size, 0);
+  assert.deepEqual(environment.delays(), [READY_TIMEOUT_MS]);
+
+  bridge.close();
+});
+
+test('one hello gets the init envelope and one transferred port', (t) => {
+  const { bridge, environment, frame } = makeBridge();
+
+  t.after(() => bridge.close());
+  sayHello(environment, frame);
+
+  const [posted] = frame.posted;
+
+  assert.equal(posted.targetOrigin, 'plugin://felyrics.media');
+  assert.equal(posted.transfer.length, 1);
+  assert.equal(typeof posted.transfer[0].postMessage, 'function');
+  assert.equal(typeof posted.transfer[0].start, 'function');
+  assert.equal(typeof posted.data.token, 'string');
+  assert.ok(posted.data.token.length > 0);
+  assert.deepEqual(posted.data, {
+    v: 1,
+    kind: 'init',
+    pluginId: PLUGIN_ID,
+    viewId: VIEW_ID,
+    token: posted.data.token,
+    theme: { mode: 'light', tokens: {} },
+    capabilities: ['plugin.call'],
+  });
+  t.after(() => posted.transfer[0].close());
+});
+
+test('a ready token is accepted and a request is answered over the port', async (t) => {
+  const { bridge, environment, port, replies, ready, calls } =
+    await settledBridge();
+
+  t.after(() => {
+    bridge.close();
+    port.close();
+  });
+  assert.deepEqual(environment.delays(), []);
+  assert.deepEqual(ready, [true]);
+
+  port.postMessage({
+    v: 1,
+    kind: 'request',
+    id: 2,
+    capability: 'plugin.call',
+    method: 'probe',
+    params: { path: 'song.flac' },
+  });
+  await waitFor(() => replies.length === 1, 'response');
+
+  assert.deepEqual(calls, [
+    { name: 'felyrics.media/probe', params: { path: 'song.flac' } },
+  ]);
+  assert.deepEqual(replies[0], {
+    v: 1,
+    kind: 'response',
+    id: 2,
+    ok: true,
+    result: { pong: true },
+  });
+});
+
+test('the wrong ready token fails the view', async (t) => {
+  const { bridge, environment, frame, errors } = makeBridge();
+  t.after(() => bridge.close());
+  sayHello(environment, frame);
+
+  const init = frame.posted[0];
+  const port = init.transfer[0];
+  t.after(() => port.close());
+
+  port.postMessage({ v: 1, kind: 'ready', token: 'other-token' });
+  await waitFor(() => errors.length === 1, 'handshake error');
+
+  assert.deepEqual(errors, [
+    'The plugin view sent an unexpected handshake reply.',
+  ]);
+  assert.equal(environment.listeners.size, 0);
+  assert.deepEqual(environment.delays(), []);
+});
+
+test('no hello fails the view when the deadline passes', (t) => {
+  const { bridge, environment, errors, frame } = makeBridge();
+  t.after(() => bridge.close());
+
+  assert.deepEqual(environment.delays(), [HELLO_TIMEOUT_MS]);
+
+  environment.advance(HELLO_TIMEOUT_MS);
+
+  assert.deepEqual(errors, ['The plugin view did not send hello in time.']);
+  assert.equal(environment.listeners.size, 0);
+  assert.equal(frame.loadListeners.size, 0);
+  assert.equal(environment.timers.size, 0);
+});
+
+test('a loaded document gets a short grace before it must say hello', (t) => {
+  const { bridge, environment, errors, frame } = makeBridge();
+  t.after(() => bridge.close());
+
+  frame.iframe.src = 'plugin://felyrics.media/ui/player.html';
+  frame.load();
+
+  assert.deepEqual(environment.delays(), [LOAD_GRACE_MS]);
+
+  environment.advance(LOAD_GRACE_MS);
+
+  assert.deepEqual(errors, ['The plugin view did not send hello in time.']);
+  assert.equal(environment.listeners.size, 0);
+  assert.equal(frame.loadListeners.size, 0);
+  assert.equal(environment.timers.size, 0);
+});
+
+test('the initial about:blank load does not start the grace', (t) => {
+  const { bridge, environment, frame } = makeBridge();
+  t.after(() => bridge.close());
+
+  frame.load();
+
+  assert.deepEqual(environment.delays(), [HELLO_TIMEOUT_MS]);
+});
+
+test('a hello after load cancels the load grace', (t) => {
+  const { bridge, environment, errors, frame } = makeBridge();
+  t.after(() => bridge.close());
+
+  frame.iframe.src = 'plugin://felyrics.media/ui/player.html';
+  frame.load();
+  sayHello(environment, frame);
+
+  assert.deepEqual(environment.delays(), [READY_TIMEOUT_MS]);
+
+  environment.advance(LOAD_GRACE_MS);
+
+  assert.deepEqual(errors, []);
+});
+
+test('no ready fails the view when the deadline passes', (t) => {
+  const { bridge, environment, errors, frame } = makeBridge();
+  t.after(() => bridge.close());
+  sayHello(environment, frame);
+  t.after(() => frame.posted[0].transfer[0].close());
+
+  environment.advance(READY_TIMEOUT_MS);
+
+  assert.deepEqual(errors, ['The plugin view did not become ready in time.']);
+  assert.equal(environment.listeners.size, 0);
+  assert.equal(environment.timers.size, 0);
+});
+
+test('an oversized request is answered with protocol/oversize', async (t) => {
+  const { bridge, port, replies, calls } = await settledBridge();
+  t.after(() => {
+    bridge.close();
+    port.close();
+  });
+
+  port.postMessage({
+    v: 1,
+    kind: 'request',
+    id: 4,
+    capability: 'plugin.call',
+    method: 'probe',
+    params: { blob: 'x'.repeat(MAX_MESSAGE_BYTES) },
+  });
+  await waitFor(() => replies.length === 1, 'oversize response');
+
+  assert.equal(replies[0].ok, false);
+  assert.equal(replies[0].error.code, 'protocol/oversize');
+  assert.deepEqual(calls, []);
+});
+
+test('a method of another plugin answers protocol/unknown-method', async (t) => {
+  const { bridge, port, replies, calls } = await settledBridge();
+  t.after(() => {
+    bridge.close();
+    port.close();
+  });
+
+  port.postMessage({
+    v: 1,
+    kind: 'request',
+    id: 5,
+    capability: 'plugin.call',
+    method: 'decode',
+    params: { path: 'song.flac' },
+  });
+  await waitFor(() => replies.length === 1, 'unknown-method response');
+
+  assert.equal(replies[0].ok, false);
+  assert.equal(replies[0].error.code, 'protocol/unknown-method');
+  assert.equal(
+    replies[0].error.message,
+    'The plugin has no public method named decode.',
+  );
+  assert.deepEqual(calls, []);
+});
+
+test('close drops the listeners, timers, and the port', () => {
+  const { bridge, environment, frame, errors } = makeBridge();
+  sayHello(environment, frame);
+
+  const init = frame.posted[0];
+  const port = init.transfer[0];
+  const replies = [];
+
+  port.onmessage = (event) => replies.push(event.data);
+  port.start();
+  bridge.close();
+  port.close();
+
+  assert.equal(environment.listeners.size, 0);
+  assert.equal(frame.loadListeners.size, 0);
+  assert.equal(environment.timers.size, 0);
+
+  environment.fire(
+    { v: 1, kind: 'hello' },
+    frame.iframe.contentWindow,
+    'plugin://felyrics.media',
+  );
+
+  assert.equal(frame.posted.length, 1);
+  assert.deepEqual(errors, []);
+  assert.deepEqual(replies, []);
 });

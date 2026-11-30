@@ -11,6 +11,8 @@ import type { IpcResult } from '../preload/api.js';
 
 export const BRIDGE_VERSION = 1;
 export const READY_TIMEOUT_MS = 5_000;
+export const HELLO_TIMEOUT_MS = 5_000;
+export const LOAD_GRACE_MS = 1_000;
 export const MAX_MESSAGE_BYTES = 1024 * 1024;
 
 /** The init envelope the iframe gets, with the one port it may use. */
@@ -41,10 +43,24 @@ export interface BridgeError {
   readonly data?: unknown;
 }
 
-/** What the host asks `window.felyrics.plugins.request` for. */
+/** The host asks `window.felyrics.plugins.request` for this call. */
 export interface PluginCall {
   readonly name: string;
   readonly params: Record<string, unknown>;
+}
+
+/** The window and timers the bridge uses; tests inject a fake here. */
+export interface ViewBridgeEnvironment {
+  addEventListener(
+    type: 'message',
+    listener: (event: MessageEvent) => void,
+  ): void;
+  removeEventListener(
+    type: 'message',
+    listener: (event: MessageEvent) => void,
+  ): void;
+  setTimeout(handler: () => void, timeoutMs: number): number;
+  clearTimeout(handle: number): void;
 }
 
 export interface ViewBridgeOptions {
@@ -56,6 +72,8 @@ export interface ViewBridgeOptions {
   readonly call: (request: PluginCall) => Promise<IpcResult<unknown>>;
   readonly onReady: () => void;
   readonly onError: (message: string) => void;
+  /** Test seam; production leaves it unset and uses the renderer window. */
+  readonly environment?: ViewBridgeEnvironment;
 }
 
 export interface ViewBridge {
@@ -200,6 +218,21 @@ function exceedsLimit(data: unknown): boolean {
   }
 }
 
+function rendererEnvironment(): ViewBridgeEnvironment {
+  return {
+    addEventListener: (type, listener) => {
+      window.addEventListener(type, listener);
+    },
+    removeEventListener: (type, listener) => {
+      window.removeEventListener(type, listener);
+    },
+    setTimeout: (handler, timeoutMs) => window.setTimeout(handler, timeoutMs),
+    clearTimeout: (handle) => {
+      window.clearTimeout(handle);
+    },
+  };
+}
+
 /**
  * Starts listening for the iframe's hello. The returned bridge must be closed
  * when the pane unmounts or the plugin is disabled; closing drops the port and
@@ -207,20 +240,28 @@ function exceedsLimit(data: unknown): boolean {
  */
 export function createViewBridge(options: ViewBridgeOptions): ViewBridge {
   const { iframe, pluginId, viewId } = options;
+  const environment = options.environment ?? rendererEnvironment();
   const origin = pluginOrigin(pluginId);
   const token = crypto.randomUUID();
   const inflight = new Set<number>();
 
   let port: MessagePort | null = null;
   let ready = false;
+  let helloReceived = false;
+  let loadSeen = false;
   let closed = false;
-  let timer: ReturnType<typeof setTimeout> | null = null;
+  let timer: number | null = null;
 
   function clearTimer(): void {
     if (timer !== null) {
-      clearTimeout(timer);
+      environment.clearTimeout(timer);
       timer = null;
     }
+  }
+
+  function armTimer(handler: () => void, timeoutMs: number): void {
+    clearTimer();
+    timer = environment.setTimeout(handler, timeoutMs);
   }
 
   function send(envelope: unknown): void {
@@ -242,7 +283,8 @@ export function createViewBridge(options: ViewBridgeOptions): ViewBridge {
 
     closed = true;
     clearTimer();
-    window.removeEventListener('message', onWindowMessage);
+    environment.removeEventListener('message', onWindowMessage);
+    iframe.removeEventListener('load', onLoad);
 
     if (port !== null) {
       port.onmessage = null;
@@ -342,6 +384,25 @@ export function createViewBridge(options: ViewBridgeOptions): ViewBridge {
     void dispatch(id, request);
   }
 
+  /** A loaded document gets a short grace to say hello, not the full deadline. */
+  function onLoad(): void {
+    if (closed || helloReceived || loadSeen) {
+      return;
+    }
+
+    // The initial about:blank document is not the plugin page.
+    if (iframe.src === 'about:blank' || iframe.src === '') {
+      return;
+    }
+
+    loadSeen = true;
+    armTimer(() => {
+      if (!helloReceived) {
+        fail('The plugin view did not send hello in time.');
+      }
+    }, LOAD_GRACE_MS);
+  }
+
   function onWindowMessage(event: MessageEvent): void {
     if (closed || port !== null) {
       return;
@@ -359,7 +420,10 @@ export function createViewBridge(options: ViewBridgeOptions): ViewBridge {
       return;
     }
 
-    window.removeEventListener('message', onWindowMessage);
+    environment.removeEventListener('message', onWindowMessage);
+    iframe.removeEventListener('load', onLoad);
+    helloReceived = true;
+    clearTimer();
 
     const channel = new MessageChannel();
 
@@ -373,14 +437,20 @@ export function createViewBridge(options: ViewBridgeOptions): ViewBridge {
       [channel.port2],
     );
 
-    timer = setTimeout(() => {
+    armTimer(() => {
       if (!ready) {
         fail('The plugin view did not become ready in time.');
       }
     }, READY_TIMEOUT_MS);
   }
 
-  window.addEventListener('message', onWindowMessage);
+  environment.addEventListener('message', onWindowMessage);
+  iframe.addEventListener('load', onLoad);
+  armTimer(() => {
+    if (!helloReceived) {
+      fail('The plugin view did not send hello in time.');
+    }
+  }, HELLO_TIMEOUT_MS);
 
   return { close };
 }

@@ -10,7 +10,7 @@ import {
   reconcileOpenViews,
   type StageView,
 } from './stage.js';
-import { createViewBridge } from './view-bridge.js';
+import { createViewBridge, type ViewBridge } from './view-bridge.js';
 
 declare global {
   interface Window {
@@ -35,6 +35,7 @@ function StageFrame({
   readonly active: boolean;
 }) {
   const frameRef = useRef<HTMLIFrameElement>(null);
+  const bridgeRef = useRef<ViewBridge | null>(null);
   const methodsRef = useRef(view.methods);
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>(
     'loading',
@@ -54,6 +55,7 @@ function StageFrame({
   }, []);
 
   const onError = useCallback((message: string) => {
+    bridgeRef.current?.close();
     setStatus('error');
     setDetail(message);
   }, []);
@@ -77,28 +79,34 @@ function StageFrame({
 
     // The bridge listens before the iframe is pointed at the package, so a
     // hello that arrives with the first script cannot race the handshake.
+    bridgeRef.current = bridge;
     setSrc(`plugin://${pluginId}/${entry}`);
 
     return () => {
+      bridgeRef.current = null;
       bridge.close();
     };
   }, [pluginId, viewId, entry, onReady, onError]);
 
+  const failed = status === 'error';
+
   return (
     <div className="stage-pane" hidden={!active}>
-      <iframe
-        ref={frameRef}
-        title={view.title}
-        src={src ?? undefined}
-        sandbox="allow-scripts allow-same-origin"
-        onError={() => {
-          onError(`Could not load ${view.title}.`);
-        }}
-      />
+      {failed ? null : (
+        <iframe
+          ref={frameRef}
+          title={view.title}
+          src={src ?? undefined}
+          sandbox="allow-scripts allow-same-origin"
+          onError={() => {
+            onError(`Could not load ${view.title}.`);
+          }}
+        />
+      )}
       {status === 'loading' ? (
         <p className="stage-status">Starting {view.title}...</p>
       ) : null}
-      {status === 'error' ? (
+      {failed ? (
         <p className="stage-status stage-status-error">
           {detail === '' ? `Could not load ${view.title}.` : detail}
         </p>
