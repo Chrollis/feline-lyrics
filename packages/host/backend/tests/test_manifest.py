@@ -22,7 +22,6 @@ BASE = {
     "main": "dist/index.js",
     "felyrics": {
         "api": 1,
-        "host": "renderer",
         "backend": {"python": "echo_plugin:serve"},
         "engines": {"python": ">=3.10"},
         "contributes": {
@@ -64,7 +63,6 @@ class ManifestTest(unittest.TestCase):
 
         self.assertEqual(manifest.id, "felyrics.echo")
         self.assertEqual(manifest.api, 1)
-        self.assertEqual(manifest.host, "renderer")
         self.assertEqual(manifest.python, "echo_plugin:serve")
         self.assertEqual(manifest.engines_python, ">=3.10")
         self.assertEqual(manifest.methods, ("probe",))
@@ -151,13 +149,25 @@ class ManifestTest(unittest.TestCase):
 
         self.assertIn("felyrics.api", [issue["path"] for issue in error.issues])
 
-    def test_host_must_be_renderer_or_utility(self):
+    def test_a_host_field_is_refused(self):
         package = self.package()
-        package["felyrics"]["host"] = "web"
+        package["felyrics"]["host"] = "renderer"
 
         error = self.expect("core/manifest-invalid", package)
 
-        self.assertIn("felyrics.host", [issue["path"] for issue in error.issues])
+        self.assertEqual(
+            [issue["path"] for issue in error.issues], ["felyrics.host"]
+        )
+
+    def test_a_workers_field_is_refused(self):
+        package = self.package()
+        package["felyrics"]["workers"] = {"build": "worker.js"}
+
+        error = self.expect("core/manifest-invalid", package)
+
+        self.assertEqual(
+            [issue["path"] for issue in error.issues], ["felyrics.workers"]
+        )
 
     def test_exec_is_not_a_backend(self):
         package = self.package()

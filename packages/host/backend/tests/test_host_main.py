@@ -51,7 +51,6 @@ class HostMainTest(unittest.TestCase):
             "main": "dist/index.js",
             "felyrics": {
                 "api": 1,
-                "host": "renderer",
                 "backend": {"python": f"{module}:serve"},
                 "engines": {"python": ">=3.10"},
                 "contributes": {

@@ -27,7 +27,6 @@ async function packageAt(root, name) {
       main: 'index.js',
       felyrics: {
         api: 1,
-        host: 'utility',
         contributes: { methods: ['echo'] },
       },
     }),

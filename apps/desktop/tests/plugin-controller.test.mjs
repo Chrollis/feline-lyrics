@@ -88,19 +88,3 @@ test('disable waits for an enable that is still provisioning', async () => {
     'stop:fixtures.echo',
   ]);
 });
-
-test('a renderer-only plugin is refused before provisioning', async () => {
-  const manifest = {
-    id: 'someone.panel',
-    host: 'renderer',
-    python: undefined,
-  };
-  const log = [];
-  const controller = new UserPluginController(() => manifest, actions(log));
-
-  await assert.rejects(
-    () => controller.enable('someone.panel'),
-    (error) => error.code === 'core/not-ready',
-  );
-  assert.deepEqual(log, []);
-});

@@ -12,7 +12,6 @@ const BASE = {
   main: 'dist/index.js',
   felyrics: {
     api: 1,
-    host: 'renderer',
     contributes: { methods: ['probe'] },
   },
 };

@@ -13,10 +13,6 @@ import { isAbsolute, join, resolve } from 'node:path';
  */
 
 export const PLUGIN_API = 1;
-export const PLUGIN_HOSTS = ['renderer', 'utility'] as const;
-export const WORKER_LIMIT = 8;
-
-export type PluginHost = (typeof PLUGIN_HOSTS)[number];
 
 /** The `python` key of `felyrics.backend`, already split at the colon. */
 export interface PythonTarget {
@@ -32,7 +28,6 @@ export interface PluginManifest {
   readonly version: string;
   readonly author: string;
   readonly api: number;
-  readonly host: PluginHost;
   /** The TypeScript entry point, relative to the package directory. */
   readonly main: string;
   readonly types?: string;
@@ -85,10 +80,8 @@ const ENGINE = /^(>=|<=|==|>|<)(\d+)\.(\d+)$/;
 
 const FELYRICS_KEYS = new Set([
   'api',
-  'host',
   'backend',
   'engines',
-  'workers',
   'contributes',
 ]);
 const BACKEND_KEYS = new Set(['python', 'exec']);
@@ -146,18 +139,6 @@ export async function loadManifest(
     issue(issues, 'felyrics.api', 'must be an integer');
   } else {
     api = apiValue;
-  }
-
-  const hostValue = felyrics['host'];
-  let host: PluginHost | null = null;
-
-  if (
-    typeof hostValue !== 'string' ||
-    !(PLUGIN_HOSTS as readonly string[]).includes(hostValue)
-  ) {
-    issue(issues, 'felyrics.host', `must be one of ${PLUGIN_HOSTS.join(', ')}`);
-  } else {
-    host = hostValue as PluginHost;
   }
 
   const backend = felyrics['backend'];
@@ -237,32 +218,6 @@ export async function loadManifest(
       'felyrics.engines',
       'is only allowed with a python backend',
     );
-  }
-
-  const workers = felyrics['workers'];
-
-  if (workers !== undefined) {
-    if (!isRecord(workers)) {
-      issue(issues, 'felyrics.workers', 'must be an object');
-    } else {
-      if (Object.keys(workers).length > WORKER_LIMIT) {
-        issue(
-          issues,
-          'felyrics.workers',
-          `at most ${WORKER_LIMIT} workers per plugin`,
-        );
-      }
-
-      for (const [workerName, entry] of Object.entries(workers)) {
-        const path = `felyrics.workers.${workerName}`;
-
-        if (!isShortName(workerName)) {
-          issue(issues, path, 'must be lowercase kebab');
-        } else {
-          relative(entry, path, issues);
-        }
-      }
-    }
   }
 
   const contributes = felyrics['contributes'];
@@ -355,7 +310,6 @@ export async function loadManifest(
     version: version as string,
     author: packageJson['author'] as string,
     api: api as number,
-    host: host as PluginHost,
     main: main as string,
     ...(types !== null ? { types } : {}),
     ...(python !== null ? { python } : {}),

@@ -13,7 +13,6 @@ const BASE = {
   main: 'dist/index.js',
   felyrics: {
     api: 1,
-    host: 'renderer',
     backend: { python: 'echo_plugin:serve' },
     engines: { python: '>=3.10' },
     contributes: { methods: ['probe'], internal: ['probe'] },
@@ -57,7 +56,6 @@ test('a scoped name derives the id and every declared field', async () => {
 
   assert.equal(manifest.id, 'felyrics.echo');
   assert.equal(manifest.api, 1);
-  assert.equal(manifest.host, 'renderer');
   assert.deepEqual(manifest.python, {
     module: 'echo_plugin',
     attribute: 'serve',
@@ -116,6 +114,40 @@ test('unknown keys inside felyrics are refused', async () => {
     assert.deepEqual(
       error.issues.map((entry) => entry.path),
       ['felyrics.magic'],
+    );
+
+    return true;
+  });
+});
+
+test('a host field is refused', async () => {
+  const pkg = copy(BASE);
+  pkg.felyrics.host = 'renderer';
+
+  const path = await fixture(pkg);
+
+  await assert.rejects(loadManifest(path), (error) => {
+    assert.equal(error.code, 'core/manifest-invalid');
+    assert.deepEqual(
+      error.issues.map((entry) => entry.path),
+      ['felyrics.host'],
+    );
+
+    return true;
+  });
+});
+
+test('a workers field is refused', async () => {
+  const pkg = copy(BASE);
+  pkg.felyrics.workers = { build: 'worker.js' };
+
+  const path = await fixture(pkg);
+
+  await assert.rejects(loadManifest(path), (error) => {
+    assert.equal(error.code, 'core/manifest-invalid');
+    assert.deepEqual(
+      error.issues.map((entry) => entry.path),
+      ['felyrics.workers'],
     );
 
     return true;

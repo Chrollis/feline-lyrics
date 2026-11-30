@@ -63,7 +63,6 @@ class LoaderTest(unittest.TestCase):
 
         felyrics = {
             "api": 1,
-            "host": "renderer",
             "contributes": {"methods": list(methods)},
         }
 

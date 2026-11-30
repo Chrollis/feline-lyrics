@@ -7,7 +7,6 @@
   "main": "index.js",
   "felyrics": {
     "api": 1,
-    "host": "utility",
     "backend": { "python": "fixtures_echo:serve" },
     "engines": { "python": ">=3.12" },
     "contributes": {

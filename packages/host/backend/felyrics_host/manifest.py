@@ -22,8 +22,6 @@ from typing import Any
 from .errors import ServiceError
 
 SUPPORTED_API = 1
-HOSTS = ("renderer", "utility")
-WORKER_LIMIT = 8
 
 _SHORT = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*\Z")
 _TARGET = re.compile(r"[A-Za-z_][A-Za-z0-9_.]*:[A-Za-z_][A-Za-z0-9_]*\Z")
@@ -32,9 +30,7 @@ _SEMVER = re.compile(
 )
 _ENGINE = re.compile(r"(>=|<=|==|>|<)(\d+)\.(\d+)\Z")
 
-_FELYRICS_KEYS = frozenset(
-    {"api", "host", "backend", "engines", "workers", "contributes"}
-)
+_FELYRICS_KEYS = frozenset({"api", "backend", "engines", "contributes"})
 _BACKEND_KEYS = frozenset({"python", "exec"})
 _CONTRIBUTES_KEYS = frozenset({"methods", "internal", "errors", "jobs"})
 
@@ -42,7 +38,7 @@ Issue = dict[str, str]
 
 
 def is_short_name(name: Any) -> bool:
-    """The one spelling rule for ids, method names, jobs and workers."""
+    """The one spelling rule for ids, method names and jobs."""
 
     return isinstance(name, str) and _SHORT.match(name) is not None
 
@@ -72,7 +68,6 @@ class PluginManifest:
     id: str
     directory: Path
     api: int
-    host: str
     python: str | None
     engines_python: str | None
     methods: tuple[str, ...]
@@ -116,14 +111,6 @@ def load_manifest(directory: Path) -> PluginManifest:
         _issue(issues, "felyrics.api", "must be an integer")
     else:
         api = api_value
-
-    host = felyrics.get("host")
-    if not isinstance(host, str) or host not in HOSTS:
-        _issue(
-            issues,
-            "felyrics.host",
-            f"must be one of {', '.join(HOSTS)}",
-        )
 
     backend = felyrics.get("backend")
     backend_label: str | None = None
@@ -182,27 +169,6 @@ def load_manifest(directory: Path) -> PluginManifest:
             "is only allowed with a python backend",
         )
 
-    workers = felyrics.get("workers")
-
-    if workers is not None:
-        if not isinstance(workers, dict):
-            _issue(issues, "felyrics.workers", "must be an object")
-        else:
-            if len(workers) > WORKER_LIMIT:
-                _issue(
-                    issues,
-                    "felyrics.workers",
-                    f"at most {WORKER_LIMIT} workers per plugin",
-                )
-
-            for worker_name, entry in workers.items():
-                path = f"felyrics.workers.{worker_name}"
-
-                if not is_short_name(worker_name):
-                    _issue(issues, path, "must be lowercase kebab")
-                else:
-                    _relative(entry, path, issues)
-
     contributes = felyrics.get("contributes")
     methods: tuple[str, ...] = ()
     internal: tuple[str, ...] = ()
@@ -255,7 +221,6 @@ def load_manifest(directory: Path) -> PluginManifest:
 
     assert plugin_id is not None
     assert api is not None
-    assert isinstance(host, str)
 
     if directory.name != plugin_id:
         raise PluginError(
@@ -300,7 +265,6 @@ def load_manifest(directory: Path) -> PluginManifest:
         id=plugin_id,
         directory=directory,
         api=api,
-        host=host,
         python=python_target,
         engines_python=engines_python,
         methods=methods,

@@ -73,7 +73,6 @@ function manifest(directory, overrides = {}) {
     version: '1.0.0',
     author: 'tester',
     api: 1,
-    host: 'utility',
     main: 'index.mjs',
     methods: ['echo'],
     internal: [],

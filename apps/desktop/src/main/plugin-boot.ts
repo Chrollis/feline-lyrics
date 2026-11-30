@@ -24,7 +24,7 @@ export async function enableBuiltinHosts(
   plugins: readonly DiscoveredPlugin[],
 ): Promise<void> {
   for (const plugin of plugins) {
-    if (plugin.root !== 'builtin' || plugin.manifest.host !== 'utility') {
+    if (plugin.root !== 'builtin') {
       continue;
     }
 

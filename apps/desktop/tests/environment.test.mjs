@@ -27,7 +27,6 @@ async function plugin(
     main: 'dist/index.js',
     felyrics: {
       api: 1,
-      host: 'utility',
       contributes: {
         methods: ['echo'],
         ...(python ? { internal: ['echo'] } : {}),
