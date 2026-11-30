@@ -1,0 +1,1 @@
+OUTSIDE-SECRET: this file lives outside every package root and must never be served.

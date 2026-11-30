@@ -15,6 +15,7 @@ export default defineConfig(
     'cache/**',
     'output/**',
     'python/**',
+    'fixtures/electron-plugin-scheme/**',
     '**/__pycache__/**',
   ]),
   js.configs.recommended,
