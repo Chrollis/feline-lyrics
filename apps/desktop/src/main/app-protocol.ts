@@ -7,13 +7,19 @@ import {
   resolveAssetPath,
 } from './app-assets.js';
 import { answerAppRequest, type AppRoots } from './app-response.js';
+import {
+  answerPluginRequest,
+  PLUGIN_SCHEME,
+  type PluginPackage,
+  type PluginProtocolOptions,
+} from './plugin-protocol.js';
 
 export type { AppRoots };
 
 /**
- * Must run before `app.whenReady()`: Electron freezes the scheme registry at
- * startup, so a scheme registered late is treated as an opaque, unprivileged one
- * and the page loses modules, fetch and its own CSP semantics.
+ * Both host schemes need the same privileges, and Electron allows
+ * `registerSchemesAsPrivileged` to be called only once before `ready`, so the
+ * two entries are registered together by whichever registrar runs first.
  *
  * `standard` gives the URL normal rules (an origin, relative paths, `..`
  * collapsing); `secure` puts it on the same footing as https for the APIs that
@@ -22,19 +28,37 @@ export type { AppRoots };
  * media over a custom protocol, which looks like a silent, unplayable track
  * while images from the same origin load fine.
  */
-export function registerAppScheme(): void {
+const PRIVILEGES = {
+  standard: true,
+  secure: true,
+  supportFetchAPI: true,
+  corsEnabled: true,
+  stream: true,
+} as const;
+
+let schemesRegistered = false;
+
+function registerHostSchemes(): void {
+  if (schemesRegistered) {
+    return;
+  }
+
+  schemesRegistered = true;
+
   protocol.registerSchemesAsPrivileged([
-    {
-      scheme: APP_SCHEME,
-      privileges: {
-        standard: true,
-        secure: true,
-        supportFetchAPI: true,
-        corsEnabled: true,
-        stream: true,
-      },
-    },
+    { scheme: APP_SCHEME, privileges: { ...PRIVILEGES } },
+    { scheme: PLUGIN_SCHEME, privileges: { ...PRIVILEGES } },
   ]);
+}
+
+/** Must run before `app.whenReady()`; registers both host schemes. */
+export function registerAppScheme(): void {
+  registerHostSchemes();
+}
+
+/** Must run before `app.whenReady()`; the same one-shot registration. */
+export function registerPluginScheme(): void {
+  registerHostSchemes();
 }
 
 const ASSETS = {
@@ -56,5 +80,22 @@ const ASSETS = {
 export function serveAppProtocol(roots: AppRoots): void {
   protocol.handle(APP_SCHEME, (request) =>
     answerAppRequest(roots, request.url, ASSETS),
+  );
+}
+
+/**
+ * Serves `plugin://<plugin id>/<package-relative entry>` from the packages whose
+ * hosts are ACTIVE.
+ *
+ * The provider is a function, not a snapshot: plugins finish starting after this
+ * handler is installed, and a package that stops being active must stop being
+ * readable immediately.
+ */
+export function servePluginProtocol(
+  getPackages: () => readonly PluginPackage[],
+  options: PluginProtocolOptions,
+): void {
+  protocol.handle(PLUGIN_SCHEME, (request) =>
+    answerPluginRequest(request.url, getPackages(), options),
   );
 }

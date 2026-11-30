@@ -32,7 +32,13 @@ import {
   type ResolvedMirrorConfig,
 } from '@felyrics/toolchain';
 import { APP_ENTRY_URL } from './app-assets.js';
-import { registerAppScheme, serveAppProtocol } from './app-protocol.js';
+import {
+  registerAppScheme,
+  registerPluginScheme,
+  serveAppProtocol,
+  servePluginProtocol,
+} from './app-protocol.js';
+import type { PluginPackage } from './plugin-protocol.js';
 import {
   addUserBackend,
   callBackend,
@@ -69,8 +75,11 @@ if (selfTest !== null) {
   app.setPath('userData', selfTest.dir);
 }
 
-// Before `app.whenReady()`: the scheme registry is frozen at startup.
+// Before `app.whenReady()`: the scheme registry is frozen at startup. Both
+// registrars share one `registerSchemesAsPrivileged` call, because Electron
+// allows that call only once.
 registerAppScheme();
+registerPluginScheme();
 
 // One instance owns provisioning; a second launch focuses the window that is
 // already showing progress instead of racing a second `uv` run in the same venv.
@@ -447,6 +456,49 @@ function listPlugins(): readonly PluginSummary[] {
   );
 }
 
+/**
+ * The packages `plugin://` may serve: discovery knows the absolute directory,
+ * and only an ACTIVE host makes its files readable. The list is rebuilt per
+ * request so a plugin that stops being active stops being served.
+ */
+function activePluginPackages(): readonly PluginPackage[] {
+  const active = new Set(
+    (pluginHosts?.list() ?? [])
+      .filter((plugin) => plugin.state === 'ACTIVE')
+      .map((plugin) => plugin.id),
+  );
+
+  return discoveredPlugins
+    .filter((plugin) => active.has(plugin.manifest.id))
+    .map((plugin) => ({
+      id: plugin.manifest.id,
+      directory: plugin.manifest.directory,
+    }));
+}
+
+/**
+ * The origin a plugin page may be framed from: `null` when packaged, the dev
+ * server's origin otherwise. A dev run that never announced its URL keeps the
+ * wildcard-port form the contract allows.
+ */
+function pluginDevOrigin(): string | null {
+  if (app.isPackaged) {
+    return null;
+  }
+
+  const rendererUrl = process.env['ELECTRON_RENDERER_URL'];
+
+  if (rendererUrl === undefined || rendererUrl === '') {
+    return 'http://localhost:*';
+  }
+
+  try {
+    return new URL(rendererUrl).origin;
+  } catch {
+    return 'http://localhost:*';
+  }
+}
+
 /** One public method call, validated before it reaches the lifecycle. */
 async function requestPlugin(request: unknown): Promise<unknown> {
   if (pluginHosts === null) {
@@ -666,6 +718,9 @@ if (locked) {
     appRoots.jobsRoot = join(hostPaths().cacheDir, 'jobs');
 
     serveAppProtocol(appRoots);
+    servePluginProtocol(activePluginPackages, {
+      devOrigin: pluginDevOrigin(),
+    });
 
     progressWindow = createProgressWindow();
     await start();

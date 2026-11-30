@@ -35,6 +35,14 @@ export default defineConfig({
   },
   renderer: {
     plugins: [react()],
+    // The dev page loads over http://localhost, so the app:// policy header is
+    // absent there; this one keeps the page from being framed by anything else
+    // and matches what the packaged build gets from `app-assets.ts`.
+    server: {
+      headers: {
+        'Content-Security-Policy': "frame-ancestors 'none'",
+      },
+    },
     build: {
       rollupOptions: {
         input: {

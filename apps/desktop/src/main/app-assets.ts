@@ -33,7 +33,9 @@ export const CONTENT_SECURITY_POLICY = [
   "media-src 'self' app:",
   "connect-src 'self'",
   "object-src 'none'",
-  "frame-src 'none'",
+  // Plugin pages are framed by this page; nothing else may frame it.
+  'frame-src plugin:',
+  "frame-ancestors 'none'",
   "base-uri 'none'",
   "form-action 'none'",
 ].join('; ');
@@ -55,6 +57,7 @@ const MIME_TYPES: Readonly<Record<string, string>> = {
   '.woff': 'font/woff',
   '.woff2': 'font/woff2',
   '.ttf': 'font/ttf',
+  '.wasm': 'application/wasm',
   // What the backend writes today. A media file without its type is not a
   // "download that fails to render": `<audio>` refuses the source outright,
   // because `application/octet-stream` is not a media type it will play.

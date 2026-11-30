@@ -82,6 +82,7 @@ test('names the type of every file the bundle ships', () => {
   assert.match(contentTypeFor('index-abc.css'), /^text\/css/);
   assert.equal(contentTypeFor('logo.svg'), 'image/svg+xml');
   assert.equal(contentTypeFor('unknown.bin'), 'application/octet-stream');
+  assert.equal(contentTypeFor('module.wasm'), 'application/wasm');
   assert.equal(contentTypeFor('UPPER.HTML'), 'text/html; charset=utf-8');
 });
 
@@ -93,6 +94,9 @@ test('the policy allows no remote code and no inline code', () => {
   // The backend's PNGs live on `app://job`, so an `img` tag is blocked unless
   // the scheme is named here. The audio tag was already covered by media-src.
   assert.match(CONTENT_SECURITY_POLICY, /img-src 'self' data: app:/);
+  // Plugin pages are framed by this page; this page itself is never framed.
+  assert.match(CONTENT_SECURITY_POLICY, /frame-src plugin:/);
+  assert.match(CONTENT_SECURITY_POLICY, /frame-ancestors 'none'/);
 });
 
 test('names the media type of what the backend writes', () => {
