@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Media player</title>
+    <style>
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+      }
+
+      body {
+        display: flex;
+        flex-direction: column;
+        justify-content: center;
+        gap: 8px;
+        padding: 24px;
+        box-sizing: border-box;
+        background: #f7f8fa;
+        color: #20242c;
+        font-family: system-ui, sans-serif;
+      }
+
+      h1 {
+        margin: 0;
+        font-size: 20px;
+      }
+
+      p {
+        margin: 0;
+        max-width: 60ch;
+        line-height: 1.5;
+        color: #4a505c;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Media player</h1>
+    <p>
+      This stage view is static. It is served from the plugin package over
+      <code>plugin://</code>; playback and the plugin bridge arrive in S5.
+    </p>
+  </body>
+</html>

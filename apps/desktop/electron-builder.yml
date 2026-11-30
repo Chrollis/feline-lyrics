@@ -39,6 +39,7 @@ extraResources:
       - "package.json"
       - "dist/**/*"
       - "backend/**/*"
+      - "ui/**/*"
       - "!**/__pycache__/**"
       - "!backend/tests/**"
 

@@ -5,6 +5,15 @@ import type {
   IpcResult,
   PluginSummary,
 } from '../preload/api.js';
+import {
+  activateView,
+  availableStageViews,
+  closeView,
+  nextActive,
+  openView,
+  reconcileOpenViews,
+  type StageView,
+} from './stage.js';
 
 declare global {
   interface Window {
@@ -12,12 +21,57 @@ declare global {
   }
 }
 
+interface StageState {
+  readonly open: readonly string[];
+  readonly activeId: string | null;
+}
+
 function messageOf<T>(result: IpcResult<T>): string {
   return result.ok ? '' : `${result.code}: ${result.message}`;
 }
 
+function StageFrame({
+  view,
+  active,
+}: {
+  readonly view: StageView;
+  readonly active: boolean;
+}) {
+  const [status, setStatus] = useState<'loading' | 'loaded' | 'error'>(
+    'loading',
+  );
+
+  return (
+    <div className="stage-pane" hidden={!active}>
+      <iframe
+        title={view.title}
+        src={`plugin://${view.pluginId}/${view.entry}`}
+        sandbox="allow-scripts allow-same-origin"
+        onLoad={() => {
+          setStatus('loaded');
+        }}
+        onError={() => {
+          setStatus('error');
+        }}
+      />
+      {status === 'loading' ? (
+        <p className="stage-status">Loading {view.title}...</p>
+      ) : null}
+      {status === 'error' ? (
+        <p className="stage-status stage-status-error">
+          Could not load {view.title}.
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
 export function App() {
   const [plugins, setPlugins] = useState<readonly PluginSummary[]>([]);
+  const [stage, setStage] = useState<StageState>({
+    open: [],
+    activeId: null,
+  });
   const [notice, setNotice] = useState('');
   const [method, setMethod] = useState('');
   const [params, setParams] = useState('{}');
@@ -25,11 +79,45 @@ export function App() {
 
   const showList = (result: IpcResult<readonly PluginSummary[]>) => {
     if (result.ok) {
+      const views = availableStageViews(result.value);
+
       setPlugins(result.value);
+      setStage((previous) => {
+        const open = reconcileOpenViews(previous.open, views);
+
+        return { open, activeId: activateView(open, previous.activeId) };
+      });
       setNotice('');
     } else {
       setNotice(messageOf(result));
     }
+  };
+
+  const openStageView = (id: string) => {
+    setStage((previous) => {
+      const open = openView(previous.open, id);
+
+      return { open, activeId: activateView(open, id) };
+    });
+  };
+
+  const closeStageView = (id: string) => {
+    setStage((previous) => {
+      const open = closeView(previous.open, id);
+      const activeId =
+        previous.activeId === id
+          ? nextActive(previous.open, id)
+          : activateView(open, previous.activeId);
+
+      return { open, activeId };
+    });
+  };
+
+  const showStageView = (id: string) => {
+    setStage((previous) => ({
+      open: previous.open,
+      activeId: activateView(previous.open, id),
+    }));
   };
 
   const call = () => {
@@ -53,9 +141,91 @@ export function App() {
     void window.felyrics.plugins.list().then(showList);
   }, []);
 
+  const views = availableStageViews(plugins);
+  const viewById = new Map(views.map((view) => [view.id, view]));
+  const openViews = stage.open.flatMap((id) => {
+    const view = viewById.get(id);
+
+    return view === undefined ? [] : [view];
+  });
+  const unopenedViews = views.filter(
+    (view) => !stage.open.includes(view.id),
+  );
+  const activeId = stage.activeId ?? openViews[0]?.id ?? null;
+
   return (
     <main>
       <h1>Felyrics</h1>
+      <section className="stage" aria-label="Stage">
+        <div className="stage-bar">
+          <div className="stage-tabs" role="tablist" aria-label="Stage views">
+            {openViews.map((view) => (
+              <div
+                key={view.id}
+                className={
+                  view.id === activeId
+                    ? 'stage-tab stage-tab-active'
+                    : 'stage-tab'
+                }
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={view.id === activeId}
+                  onClick={() => {
+                    showStageView(view.id);
+                  }}
+                >
+                  {view.title}
+                </button>
+                <button
+                  type="button"
+                  className="stage-tab-close"
+                  aria-label={`Close ${view.title}`}
+                  onClick={() => {
+                    closeStageView(view.id);
+                  }}
+                >
+                  x
+                </button>
+              </div>
+            ))}
+          </div>
+          {unopenedViews.length === 0 ? null : (
+            <select
+              aria-label="Open stage view"
+              className="stage-open"
+              value=""
+              onChange={(event) => {
+                const id = event.target.value;
+
+                if (id !== '') {
+                  openStageView(id);
+                }
+              }}
+            >
+              <option value="">Open view...</option>
+              {unopenedViews.map((view) => (
+                <option key={view.id} value={view.id}>
+                  {view.title}
+                </option>
+              ))}
+            </select>
+          )}
+        </div>
+        {openViews.length === 0 ? (
+          <p className="stage-empty">No stage views open.</p>
+        ) : null}
+        <div className="stage-body">
+          {openViews.map((view) => (
+            <StageFrame
+              key={view.id}
+              view={view}
+              active={view.id === activeId}
+            />
+          ))}
+        </div>
+      </section>
       <section>
         <h2>Plugins</h2>
         <p>

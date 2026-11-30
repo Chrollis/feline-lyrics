@@ -1,0 +1,111 @@
+/* Local, neutral stage styling: no theme kit, no external font, and the
+   variables stay on .stage so the plugin list and console keep their own look. */
+.stage {
+  --stage-border: #c9ccd4;
+  --stage-surface: #ffffff;
+  --stage-sunken: #f2f3f6;
+  --stage-muted: #5b6270;
+  --stage-text: #20242c;
+  --stage-error: #a4262c;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0 0 24px;
+  color: var(--stage-text);
+}
+
+.stage-bar {
+  display: flex;
+  align-items: flex-end;
+  gap: 12px;
+  border-bottom: 1px solid var(--stage-border);
+}
+
+.stage-tabs {
+  display: flex;
+  gap: 4px;
+  overflow-x: auto;
+}
+
+.stage-tab {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--stage-border);
+  border-bottom: none;
+  border-radius: 6px 6px 0 0;
+  background: var(--stage-sunken);
+}
+
+.stage-tab-active {
+  background: var(--stage-surface);
+}
+
+.stage-tab button {
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  padding: 6px 10px;
+  cursor: pointer;
+}
+
+.stage-tab-close {
+  padding: 6px 8px;
+  color: var(--stage-muted);
+}
+
+.stage-tab-close:hover {
+  color: var(--stage-error);
+}
+
+.stage-open {
+  margin-bottom: 4px;
+  padding: 4px 6px;
+  font: inherit;
+}
+
+.stage-body {
+  position: relative;
+  min-height: 320px;
+  border: 1px solid var(--stage-border);
+  background: var(--stage-surface);
+}
+
+.stage-pane {
+  position: relative;
+  min-height: 320px;
+}
+
+.stage-pane[hidden] {
+  display: none;
+}
+
+.stage-pane iframe {
+  display: block;
+  width: 100%;
+  height: 320px;
+  border: 0;
+  background: var(--stage-surface);
+}
+
+.stage-status {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 0;
+  background: var(--stage-surface);
+  color: var(--stage-muted);
+}
+
+.stage-status-error {
+  color: var(--stage-error);
+}
+
+.stage-empty {
+  margin: 0;
+  padding: 24px;
+  border: 1px dashed var(--stage-border);
+  color: var(--stage-muted);
+}
