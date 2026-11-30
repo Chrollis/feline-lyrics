@@ -32,7 +32,10 @@ _ENGINE = re.compile(r"(>=|<=|==|>|<)(\d+)\.(\d+)\Z")
 
 _FELYRICS_KEYS = frozenset({"api", "backend", "engines", "contributes"})
 _BACKEND_KEYS = frozenset({"python", "exec"})
-_CONTRIBUTES_KEYS = frozenset({"methods", "internal", "errors", "jobs"})
+_CONTRIBUTES_KEYS = frozenset(
+    {"methods", "internal", "errors", "jobs", "stageViews"}
+)
+_STAGE_VIEW_KEYS = frozenset({"id", "title", "entry"})
 
 Issue = dict[str, str]
 
@@ -62,6 +65,15 @@ class PluginError(ServiceError):
 
 
 @dataclass(frozen=True, slots=True)
+class StageView:
+    """One stage view the plugin contributes; `entry` stays package-relative."""
+
+    id: str
+    title: str
+    entry: str
+
+
+@dataclass(frozen=True, slots=True)
 class PluginManifest:
     """Everything the host needs from package.json, already validated."""
 
@@ -74,6 +86,7 @@ class PluginManifest:
     internal: tuple[str, ...]
     errors: tuple[str, ...]
     jobs: tuple[str, ...]
+    stage_views: tuple[StageView, ...]
 
 
 def load_manifest(directory: Path) -> PluginManifest:
@@ -174,6 +187,7 @@ def load_manifest(directory: Path) -> PluginManifest:
     internal: tuple[str, ...] = ()
     errors: tuple[str, ...] = ()
     jobs: tuple[str, ...] = ()
+    stage_views: tuple[StageView, ...] = ()
 
     if not isinstance(contributes, dict):
         _issue(
@@ -215,6 +229,7 @@ def load_manifest(directory: Path) -> PluginManifest:
             issues,
             required=False,
         )
+        stage_views = _stage_views(contributes, issues)
 
     if issues:
         raise _invalid(issues)
@@ -271,6 +286,7 @@ def load_manifest(directory: Path) -> PluginManifest:
         internal=internal,
         errors=errors,
         jobs=jobs,
+        stage_views=stage_views,
     )
 
 
@@ -388,7 +404,9 @@ def _relative(
 
     candidate = Path(text)
 
-    if candidate.is_absolute() or ".." in candidate.parts:
+    # `Path.is_absolute()` is false for a rooted path without a drive on
+    # Windows ("/ui/player.html"), while node's `path.isAbsolute()` refuses it.
+    if candidate.is_absolute() or candidate.root or ".." in candidate.parts:
         _issue(issues, path, "must stay inside the package")
         return None
 
@@ -434,6 +452,52 @@ def _short_list(
         _issue(issues, path, "must declare at least one name")
 
     return tuple(names)
+
+
+def _stage_views(
+    container: dict[str, Any], issues: list[Issue]
+) -> tuple[StageView, ...]:
+    path = "felyrics.contributes.stageViews"
+
+    if "stageViews" not in container:
+        return ()
+
+    value = container["stageViews"]
+
+    if not isinstance(value, list):
+        _issue(issues, path, "must be an array of views")
+        return ()
+
+    views: list[StageView] = []
+    ids: set[str] = set()
+
+    for index, item in enumerate(value):
+        at = f"{path}[{index}]"
+
+        if not isinstance(item, dict):
+            _issue(issues, at, "must be an object")
+            continue
+
+        _refuse_unknown(item, _STAGE_VIEW_KEYS, at, issues)
+
+        view_id: str | None = item.get("id")
+
+        if not is_short_name(view_id):
+            _issue(issues, f"{at}.id", "must be lowercase kebab")
+            view_id = None
+        elif view_id in ids:
+            _issue(issues, f"{at}.id", f"{view_id!r} is listed twice")
+            view_id = None
+        else:
+            ids.add(view_id)
+
+        title = _text(item.get("title"), f"{at}.title", issues)
+        entry = _relative(item.get("entry"), f"{at}.entry", issues)
+
+        if view_id is not None and title is not None and entry is not None:
+            views.append(StageView(view_id, title, entry))
+
+    return tuple(views)
 
 
 def _refuse_unknown(

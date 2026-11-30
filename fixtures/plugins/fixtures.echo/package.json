@@ -11,7 +11,14 @@
     "engines": { "python": ">=3.12" },
     "contributes": {
       "methods": ["echo"],
-      "internal": ["echo"]
+      "internal": ["echo"],
+      "stageViews": [
+        {
+          "id": "console",
+          "title": "Echo console",
+          "entry": "ui/console.html"
+        }
+      ]
     }
   }
 }

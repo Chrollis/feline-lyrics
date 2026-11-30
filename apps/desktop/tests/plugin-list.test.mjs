@@ -7,6 +7,9 @@ const media = {
   id: 'felyrics.media',
   state: 'ACTIVE',
   methods: ['felyrics.media/probe'],
+  stageViews: [
+    { id: 'player', title: 'Media player', entry: 'ui/player.html' },
+  ],
 };
 
 test('a failure with a free id is listed under that id', () => {
@@ -71,8 +74,35 @@ test('two failures with the same directory name both survive', () => {
   );
 });
 
-test('no failures means a copy of the hosts', () => {
+test('no failures means the hosts with global stage view ids', () => {
   const list = mergePluginList([media], []);
 
-  assert.deepEqual(list, [media]);
+  assert.deepEqual(list, [
+    {
+      ...media,
+      stageViews: [
+        {
+          id: 'felyrics.media/player',
+          title: 'Media player',
+          entry: 'ui/player.html',
+        },
+      ],
+    },
+  ]);
+  assert.deepEqual(media.stageViews, [
+    { id: 'player', title: 'Media player', entry: 'ui/player.html' },
+  ]);
+});
+
+test('a failure row declares no stage views', () => {
+  const list = mergePluginList([], [
+    {
+      directory: 'C:/plugins/someone.broken',
+      root: 'user',
+      code: 'core/manifest-invalid',
+      message: 'broken',
+    },
+  ]);
+
+  assert.deepEqual(list[0].stageViews, []);
 });

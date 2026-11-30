@@ -20,6 +20,13 @@ export interface PythonTarget {
   readonly attribute: string;
 }
 
+/** One stage view the plugin contributes; `entry` stays package-relative. */
+export interface StageView {
+  readonly id: string;
+  readonly title: string;
+  readonly entry: string;
+}
+
 export interface PluginManifest {
   /** `<publisher>.<name>` or `<scope>.<name>`; the plugin directory is named it. */
   readonly id: string;
@@ -37,6 +44,7 @@ export interface PluginManifest {
   readonly internal: readonly string[];
   readonly errors: readonly string[];
   readonly jobs: readonly string[];
+  readonly stageViews: readonly StageView[];
 }
 
 export interface ManifestIssue {
@@ -90,7 +98,9 @@ const CONTRIBUTES_KEYS = new Set([
   'internal',
   'errors',
   'jobs',
+  'stageViews',
 ]);
+const STAGE_VIEW_KEYS = new Set(['id', 'title', 'entry']);
 
 export function isShortName(value: unknown): value is string {
   return typeof value === 'string' && SHORT.test(value);
@@ -225,6 +235,7 @@ export async function loadManifest(
   let internal: string[] = [];
   let errors: string[] = [];
   let jobs: string[] = [];
+  let stageViews: StageView[] = [];
 
   if (!isRecord(contributes)) {
     issue(
@@ -262,6 +273,7 @@ export async function loadManifest(
       path: 'felyrics.contributes.jobs',
       issues,
     });
+    stageViews = stageViewList(contributes, issues);
   }
 
   if (issues.length > 0) {
@@ -318,6 +330,7 @@ export async function loadManifest(
     internal,
     errors,
     jobs,
+    stageViews,
   };
 }
 
@@ -540,6 +553,61 @@ function shortList(input: ShortListInput): string[] {
   }
 
   return names;
+}
+
+function stageViewList(
+  container: Record<string, unknown>,
+  issues: ManifestIssue[],
+): StageView[] {
+  const path = 'felyrics.contributes.stageViews';
+
+  if (!('stageViews' in container)) {
+    return [];
+  }
+
+  const value = container['stageViews'];
+
+  if (!Array.isArray(value)) {
+    issue(issues, path, 'must be an array of views');
+
+    return [];
+  }
+
+  const views: StageView[] = [];
+  const ids = new Set<string>();
+
+  value.forEach((item, index) => {
+    const at = `${path}[${index}]`;
+
+    if (!isRecord(item)) {
+      issue(issues, at, 'must be an object');
+
+      return;
+    }
+
+    refuseUnknown(item, STAGE_VIEW_KEYS, at, issues);
+
+    const id = item['id'];
+    let viewId: string | null = null;
+
+    if (!isShortName(id)) {
+      issue(issues, `${at}.id`, 'must be lowercase kebab');
+    } else if (ids.has(id)) {
+      issue(issues, `${at}.id`, `${id} is listed twice`);
+    } else {
+      ids.add(id);
+      viewId = id;
+    }
+
+    const title = text(item['title'], `${at}.title`, issues);
+    const entry = relative(item['entry'], `${at}.entry`, issues);
+
+    if (viewId !== null && title !== null && entry !== null) {
+      views.push({ id: viewId, title, entry });
+    }
+  });
+
+  return views;
 }
 
 function refuseUnknown(

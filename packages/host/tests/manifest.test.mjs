@@ -51,6 +51,33 @@ async function expectError(code, pkg, directory) {
   });
 }
 
+const STAGE_VIEW = {
+  id: 'player',
+  title: 'Media player',
+  entry: 'ui/player.html',
+};
+
+function stagePackage(views) {
+  const pkg = copy(BASE);
+  pkg.felyrics.contributes.stageViews = views;
+
+  return pkg;
+}
+
+async function expectIssuePaths(pkg, paths) {
+  const path = await fixture(pkg);
+
+  await assert.rejects(loadManifest(path), (error) => {
+    assert.equal(error.code, 'core/manifest-invalid');
+    assert.deepEqual(
+      error.issues.map((entry) => entry.path).sort(),
+      [...paths].sort(),
+    );
+
+    return true;
+  });
+}
+
 test('a scoped name derives the id and every declared field', async () => {
   const manifest = await loadManifest(await fixture(copy(BASE)));
 
@@ -63,6 +90,7 @@ test('a scoped name derives the id and every declared field', async () => {
   assert.equal(manifest.enginesPython, '>=3.10');
   assert.deepEqual(manifest.methods, ['probe']);
   assert.deepEqual(manifest.internal, ['probe']);
+  assert.deepEqual(manifest.stageViews, []);
   assert.equal(manifest.name, '@felyrics/echo');
 });
 
@@ -233,6 +261,79 @@ test('version and main are validated together', async () => {
 
     return true;
   });
+});
+
+test('stage views are carried on the manifest', async () => {
+  const manifest = await loadManifest(
+    await fixture(stagePackage([STAGE_VIEW])),
+  );
+
+  assert.deepEqual(manifest.stageViews, [STAGE_VIEW]);
+});
+
+test('a stage view id is required and lowercase kebab', async () => {
+  const missing = { title: 'Player', entry: 'ui/player.html' };
+
+  for (const view of [missing, { ...STAGE_VIEW, id: 'Player' }, { ...STAGE_VIEW, id: '' }]) {
+    await expectIssuePaths(stagePackage([view]), [
+      'felyrics.contributes.stageViews[0].id',
+    ]);
+  }
+});
+
+test('a stage view title is required and non-empty', async () => {
+  const missing = { id: 'player', entry: 'ui/player.html' };
+
+  for (const view of [missing, { ...STAGE_VIEW, title: '' }]) {
+    await expectIssuePaths(stagePackage([view]), [
+      'felyrics.contributes.stageViews[0].title',
+    ]);
+  }
+});
+
+test('a stage view entry is required, non-empty and inside the package', async () => {
+  const missing = { id: 'player', title: 'Media player' };
+  const entries = [undefined, '', '/ui/player.html', '../player.html', 'ui/../player.html'];
+
+  for (const entry of entries) {
+    const view = entry === undefined ? missing : { ...STAGE_VIEW, entry };
+
+    await expectIssuePaths(stagePackage([view]), [
+      'felyrics.contributes.stageViews[0].entry',
+    ]);
+  }
+});
+
+test('stage view ids are unique within the plugin', async () => {
+  await expectIssuePaths(
+    stagePackage([STAGE_VIEW, { ...STAGE_VIEW, title: 'Again' }]),
+    ['felyrics.contributes.stageViews[1].id'],
+  );
+});
+
+test('unknown keys inside a stage view are refused', async () => {
+  await expectIssuePaths(
+    stagePackage([{ ...STAGE_VIEW, widget: true }]),
+    ['felyrics.contributes.stageViews[0].widget'],
+  );
+});
+
+test('stageViews must be an array of view objects', async () => {
+  await expectIssuePaths(stagePackage({}), [
+    'felyrics.contributes.stageViews',
+  ]);
+  await expectIssuePaths(stagePackage([true]), [
+    'felyrics.contributes.stageViews[0]',
+  ]);
+});
+
+test('dockViews and bgViews are still refused', async () => {
+  for (const key of ['dockViews', 'bgViews']) {
+    const pkg = copy(BASE);
+    pkg.felyrics.contributes[key] = [];
+
+    await expectIssuePaths(pkg, [`felyrics.contributes.${key}`]);
+  }
 });
 
 test('a broken package.json is manifest-invalid', async () => {

@@ -23,6 +23,17 @@ export type IpcResult<T> =
     };
 
 /**
+ * One stage view a plugin declares. `id` is already `<plugin id>/<short>`, like
+ * a public method name, so the renderer never assembles one; `entry` stays
+ * package-relative.
+ */
+export interface PluginStageView {
+  readonly id: string;
+  readonly title: string;
+  readonly entry: string;
+}
+
+/**
  * One plugin as the host reports it. `state` is the lifecycle state
  * (`PENDING`/`LOADING`/`ACTIVE`/`FAILED`/`UNLOADING`/`DISPOSED`); `methods` are
  * public names, `<id>/<short>`, so the renderer never assembles one.
@@ -31,6 +42,8 @@ export interface PluginSummary {
   readonly id: string;
   readonly state: string;
   readonly methods: readonly string[];
+  /** Stage views this plugin contributes; empty when it declares none. */
+  readonly stageViews: readonly PluginStageView[];
   /** True for a plugin that ships with the app; it cannot be uninstalled. */
   readonly builtin?: boolean;
   /** Present when the plugin failed before it could register. */
