@@ -7,6 +7,8 @@ export interface StageView {
   readonly pluginId: string;
   readonly title: string;
   readonly entry: string;
+  /** The plugin's public method names, so the bridge can vet a view's calls. */
+  readonly methods: readonly string[];
 }
 
 /**
@@ -24,6 +26,7 @@ export function availableStageViews(
           pluginId: plugin.id,
           title: view.title,
           entry: view.entry,
+          methods: plugin.methods,
         }))
       : [],
   );

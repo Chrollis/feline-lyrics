@@ -14,9 +14,8 @@
       body {
         display: flex;
         flex-direction: column;
-        justify-content: center;
-        gap: 8px;
-        padding: 24px;
+        gap: 10px;
+        padding: 20px;
         box-sizing: border-box;
         background: #f7f8fa;
         color: #20242c;
@@ -28,19 +27,88 @@
         font-size: 20px;
       }
 
-      p {
+      .status {
         margin: 0;
-        max-width: 60ch;
-        line-height: 1.5;
+        min-height: 1.5em;
         color: #4a505c;
+      }
+
+      .status-error {
+        color: #b42318;
+      }
+
+      .actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+      }
+
+      button {
+        padding: 6px 12px;
+        border: 1px solid #c4cad6;
+        border-radius: 6px;
+        background: #ffffff;
+        color: #20242c;
+        font: inherit;
+        cursor: pointer;
+      }
+
+      button:disabled {
+        color: #8b93a1;
+        cursor: default;
+      }
+
+      .source {
+        margin: 0;
+        color: #4a505c;
+        overflow-wrap: anywhere;
+      }
+
+      .frames {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+      }
+
+      .frames img {
+        width: 160px;
+        height: auto;
+        border: 2px solid transparent;
+        border-radius: 4px;
+        background: #e7eaf0;
+      }
+
+      .frames img.active {
+        border-color: #3b6cf0;
+      }
+
+      .meta {
+        margin: 0;
+        max-height: 10em;
+        overflow: auto;
+        color: #4a505c;
+        font-size: 12px;
+        white-space: pre-wrap;
+      }
+
+      audio {
+        width: 100%;
       }
     </style>
   </head>
   <body>
     <h1>Media player</h1>
-    <p>
-      This stage view is static. It is served from the plugin package over
-      <code>plugin://</code>; playback and the plugin bridge arrive in S5.
-    </p>
+    <p id="status" class="status">Connecting to the app...</p>
+    <div class="actions">
+      <button id="pick" type="button" disabled>Pick video...</button>
+      <button id="probe" type="button" disabled>Probe</button>
+      <button id="frames-button" type="button" disabled>Frames</button>
+      <button id="decode" type="button" disabled>Decode</button>
+    </div>
+    <p id="source" class="source">No video selected.</p>
+    <pre id="meta" class="meta"></pre>
+    <div id="frames" class="frames"></div>
+    <audio id="audio" controls hidden></audio>
+    <script src="./player.js"></script>
   </body>
 </html>

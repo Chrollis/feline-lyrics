@@ -1,10 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
-import type {
-  FelyricsApi,
-  IpcResult,
-  PluginSummary,
-} from '../preload/api.js';
+import type { FelyricsApi, IpcResult, PluginSummary } from '../preload/api.js';
 import {
   activateView,
   availableStageViews,
@@ -14,6 +10,7 @@ import {
   reconcileOpenViews,
   type StageView,
 } from './stage.js';
+import { createViewBridge } from './view-bridge.js';
 
 declare global {
   interface Window {
@@ -37,29 +34,73 @@ function StageFrame({
   readonly view: StageView;
   readonly active: boolean;
 }) {
-  const [status, setStatus] = useState<'loading' | 'loaded' | 'error'>(
+  const frameRef = useRef<HTMLIFrameElement>(null);
+  const methodsRef = useRef(view.methods);
+  const [status, setStatus] = useState<'loading' | 'ready' | 'error'>(
     'loading',
   );
+  const [detail, setDetail] = useState('');
+  const [src, setSrc] = useState<string | null>(null);
+  const { pluginId, entry } = view;
+  const viewId = view.id;
+
+  useEffect(() => {
+    methodsRef.current = view.methods;
+  }, [view.methods]);
+
+  const onReady = useCallback(() => {
+    setStatus('ready');
+    setDetail('');
+  }, []);
+
+  const onError = useCallback((message: string) => {
+    setStatus('error');
+    setDetail(message);
+  }, []);
+
+  useEffect(() => {
+    const frame = frameRef.current;
+
+    if (frame === null) {
+      return undefined;
+    }
+
+    const bridge = createViewBridge({
+      iframe: frame,
+      pluginId,
+      viewId,
+      methods: () => methodsRef.current,
+      call: (request) => window.felyrics.plugins.request(request),
+      onReady,
+      onError,
+    });
+
+    // The bridge listens before the iframe is pointed at the package, so a
+    // hello that arrives with the first script cannot race the handshake.
+    setSrc(`plugin://${pluginId}/${entry}`);
+
+    return () => {
+      bridge.close();
+    };
+  }, [pluginId, viewId, entry, onReady, onError]);
 
   return (
     <div className="stage-pane" hidden={!active}>
       <iframe
+        ref={frameRef}
         title={view.title}
-        src={`plugin://${view.pluginId}/${view.entry}`}
+        src={src ?? undefined}
         sandbox="allow-scripts allow-same-origin"
-        onLoad={() => {
-          setStatus('loaded');
-        }}
         onError={() => {
-          setStatus('error');
+          onError(`Could not load ${view.title}.`);
         }}
       />
       {status === 'loading' ? (
-        <p className="stage-status">Loading {view.title}...</p>
+        <p className="stage-status">Starting {view.title}...</p>
       ) : null}
       {status === 'error' ? (
         <p className="stage-status stage-status-error">
-          Could not load {view.title}.
+          {detail === '' ? `Could not load ${view.title}.` : detail}
         </p>
       ) : null}
     </div>
@@ -148,9 +189,7 @@ export function App() {
 
     return view === undefined ? [] : [view];
   });
-  const unopenedViews = views.filter(
-    (view) => !stage.open.includes(view.id),
-  );
+  const unopenedViews = views.filter((view) => !stage.open.includes(view.id));
   const activeId = stage.activeId ?? openViews[0]?.id ?? null;
 
   return (
@@ -256,7 +295,9 @@ export function App() {
                 <button
                   type="button"
                   onClick={() => {
-                    void window.felyrics.plugins.disable(plugin.id).then(showList);
+                    void window.felyrics.plugins
+                      .disable(plugin.id)
+                      .then(showList);
                   }}
                 >
                   Disable
@@ -265,7 +306,9 @@ export function App() {
                 <button
                   type="button"
                   onClick={() => {
-                    void window.felyrics.plugins.enable(plugin.id).then(showList);
+                    void window.felyrics.plugins
+                      .enable(plugin.id)
+                      .then(showList);
                   }}
                 >
                   Enable

@@ -16,13 +16,13 @@ const PLAYER = {
   entry: 'ui/player.html',
 };
 
-function plugin(id, state, stageViews = []) {
-  return { id, state, methods: [], stageViews };
+function plugin(id, state, stageViews = [], methods = []) {
+  return { id, state, methods, stageViews };
 }
 
 test('availableStageViews keeps only ACTIVE plugins and names their plugin', () => {
   const available = availableStageViews([
-    plugin('felyrics.media', 'ACTIVE', [PLAYER]),
+    plugin('felyrics.media', 'ACTIVE', [PLAYER], ['felyrics.media/probe']),
     plugin('someone.broken', 'FAILED', [
       { id: 'someone.broken/pane', title: 'Pane', entry: 'ui/pane.html' },
     ]),
@@ -30,7 +30,11 @@ test('availableStageViews keeps only ACTIVE plugins and names their plugin', () 
   ]);
 
   assert.deepEqual(available, [
-    { ...PLAYER, pluginId: 'felyrics.media' },
+    {
+      ...PLAYER,
+      pluginId: 'felyrics.media',
+      methods: ['felyrics.media/probe'],
+    },
   ]);
 });
 
@@ -43,7 +47,7 @@ test('availableStageViews is empty when nothing is active', () => {
 });
 
 test('reconcileOpenViews drops tabs that are no longer available', () => {
-  const available = [{ ...PLAYER, pluginId: 'felyrics.media' }];
+  const available = [{ ...PLAYER, pluginId: 'felyrics.media', methods: [] }];
 
   assert.deepEqual(
     reconcileOpenViews(
@@ -55,12 +59,13 @@ test('reconcileOpenViews drops tabs that are no longer available', () => {
 });
 
 test('reconcileOpenViews opens the first available view when the bar is empty', () => {
-  const first = { ...PLAYER, pluginId: 'felyrics.media' };
+  const first = { ...PLAYER, pluginId: 'felyrics.media', methods: [] };
   const second = {
     id: 'someone.other/pane',
     pluginId: 'someone.other',
     title: 'Pane',
     entry: 'ui/pane.html',
+    methods: [],
   };
 
   assert.deepEqual(reconcileOpenViews([], [first, second]), [first.id]);
@@ -68,33 +73,29 @@ test('reconcileOpenViews opens the first available view when the bar is empty', 
 });
 
 test('reconcileOpenViews keeps the existing order', () => {
-  const first = { ...PLAYER, pluginId: 'felyrics.media' };
+  const first = { ...PLAYER, pluginId: 'felyrics.media', methods: [] };
   const second = {
     id: 'someone.other/pane',
     pluginId: 'someone.other',
     title: 'Pane',
     entry: 'ui/pane.html',
+    methods: [],
   };
 
-  assert.deepEqual(
-    reconcileOpenViews([second.id, first.id], [first, second]),
-    [second.id, first.id],
-  );
+  assert.deepEqual(reconcileOpenViews([second.id, first.id], [first, second]), [
+    second.id,
+    first.id,
+  ]);
 });
 
 test('openView appends a tab once', () => {
   assert.deepEqual(openView([], 'a.one/x'), ['a.one/x']);
   assert.deepEqual(openView(['a.one/x'], 'a.one/x'), ['a.one/x']);
-  assert.deepEqual(openView(['a.one/x'], 'b.two/y'), [
-    'a.one/x',
-    'b.two/y',
-  ]);
+  assert.deepEqual(openView(['a.one/x'], 'b.two/y'), ['a.one/x', 'b.two/y']);
 });
 
 test('closeView removes exactly the named tab', () => {
-  assert.deepEqual(closeView(['a.one/x', 'b.two/y'], 'a.one/x'), [
-    'b.two/y',
-  ]);
+  assert.deepEqual(closeView(['a.one/x', 'b.two/y'], 'a.one/x'), ['b.two/y']);
   assert.deepEqual(closeView(['a.one/x'], 'b.two/y'), ['a.one/x']);
   assert.deepEqual(closeView([], 'a.one/x'), []);
 });
