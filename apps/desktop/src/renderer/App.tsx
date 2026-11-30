@@ -1,10 +1,16 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
-import type {
-  FelyricsApi,
-  IpcResult,
-  PluginSummary,
-} from '../preload/api.js';
+import type { FelyricsApi, IpcResult, PluginSummary } from '../preload/api.js';
+import {
+  activateView,
+  availableStageViews,
+  closeView,
+  nextActive,
+  openView,
+  reconcileOpenViews,
+  type StageView,
+} from './stage.js';
+import { createViewBridge, type ViewBridge } from './view-bridge.js';
 
 declare global {
   interface Window {
@@ -12,12 +18,109 @@ declare global {
   }
 }
 
+interface StageState {
+  readonly open: readonly string[];
+  readonly activeId: string | null;
+}
+
 function messageOf<T>(result: IpcResult<T>): string {
   return result.ok ? '' : `${result.code}: ${result.message}`;
 }
 
+function StageFrame({
+  view,
+  active,
+}: {
+  readonly view: StageView;
+  readonly active: boolean;
+}) {
+  const frameRef = useRef<HTMLIFrameElement>(null);
+  const bridgeRef = useRef<ViewBridge | null>(null);
+  const methodsRef = useRef(view.methods);
+  const [status, setStatus] = useState<'loading' | 'ready' | 'error'>(
+    'loading',
+  );
+  const [detail, setDetail] = useState('');
+  const [src, setSrc] = useState<string | null>(null);
+  const { pluginId, entry } = view;
+  const viewId = view.id;
+
+  useEffect(() => {
+    methodsRef.current = view.methods;
+  }, [view.methods]);
+
+  const onReady = useCallback(() => {
+    setStatus('ready');
+    setDetail('');
+  }, []);
+
+  const onError = useCallback((message: string) => {
+    bridgeRef.current?.close();
+    setStatus('error');
+    setDetail(message);
+  }, []);
+
+  useEffect(() => {
+    const frame = frameRef.current;
+
+    if (frame === null) {
+      return undefined;
+    }
+
+    const bridge = createViewBridge({
+      iframe: frame,
+      pluginId,
+      viewId,
+      methods: () => methodsRef.current,
+      call: (request) => window.felyrics.plugins.request(request),
+      onReady,
+      onError,
+    });
+
+    // The bridge listens before the iframe is pointed at the package, so a
+    // hello that arrives with the first script cannot race the handshake.
+    bridgeRef.current = bridge;
+    setSrc(`plugin://${pluginId}/${entry}`);
+
+    return () => {
+      bridgeRef.current = null;
+      bridge.close();
+    };
+  }, [pluginId, viewId, entry, onReady, onError]);
+
+  const failed = status === 'error';
+
+  return (
+    <div className="stage-pane" hidden={!active}>
+      {failed ? null : (
+        <iframe
+          ref={frameRef}
+          title={view.title}
+          src={src ?? undefined}
+          sandbox="allow-scripts allow-same-origin"
+          onError={() => {
+            onError(`Could not load ${view.title}.`);
+          }}
+        />
+      )}
+      {status === 'loading' ? (
+        <p className="stage-status">Starting {view.title}...</p>
+      ) : null}
+      {failed ? (
+        <p className="stage-status stage-status-error">
+          {detail === '' ? `Could not load ${view.title}.` : detail}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
 export function App() {
   const [plugins, setPlugins] = useState<readonly PluginSummary[]>([]);
+  const [stage, setStage] = useState<StageState>({
+    open: [],
+    activeId: null,
+  });
   const [notice, setNotice] = useState('');
   const [method, setMethod] = useState('');
   const [params, setParams] = useState('{}');
@@ -25,11 +128,45 @@ export function App() {
 
   const showList = (result: IpcResult<readonly PluginSummary[]>) => {
     if (result.ok) {
+      const views = availableStageViews(result.value);
+
       setPlugins(result.value);
+      setStage((previous) => {
+        const open = reconcileOpenViews(previous.open, views);
+
+        return { open, activeId: activateView(open, previous.activeId) };
+      });
       setNotice('');
     } else {
       setNotice(messageOf(result));
     }
+  };
+
+  const openStageView = (id: string) => {
+    setStage((previous) => {
+      const open = openView(previous.open, id);
+
+      return { open, activeId: activateView(open, id) };
+    });
+  };
+
+  const closeStageView = (id: string) => {
+    setStage((previous) => {
+      const open = closeView(previous.open, id);
+      const activeId =
+        previous.activeId === id
+          ? nextActive(previous.open, id)
+          : activateView(open, previous.activeId);
+
+      return { open, activeId };
+    });
+  };
+
+  const showStageView = (id: string) => {
+    setStage((previous) => ({
+      open: previous.open,
+      activeId: activateView(previous.open, id),
+    }));
   };
 
   const call = () => {
@@ -53,9 +190,89 @@ export function App() {
     void window.felyrics.plugins.list().then(showList);
   }, []);
 
+  const views = availableStageViews(plugins);
+  const viewById = new Map(views.map((view) => [view.id, view]));
+  const openViews = stage.open.flatMap((id) => {
+    const view = viewById.get(id);
+
+    return view === undefined ? [] : [view];
+  });
+  const unopenedViews = views.filter((view) => !stage.open.includes(view.id));
+  const activeId = stage.activeId ?? openViews[0]?.id ?? null;
+
   return (
     <main>
       <h1>Felyrics</h1>
+      <section className="stage" aria-label="Stage">
+        <div className="stage-bar">
+          <div className="stage-tabs" role="tablist" aria-label="Stage views">
+            {openViews.map((view) => (
+              <div
+                key={view.id}
+                className={
+                  view.id === activeId
+                    ? 'stage-tab stage-tab-active'
+                    : 'stage-tab'
+                }
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={view.id === activeId}
+                  onClick={() => {
+                    showStageView(view.id);
+                  }}
+                >
+                  {view.title}
+                </button>
+                <button
+                  type="button"
+                  className="stage-tab-close"
+                  aria-label={`Close ${view.title}`}
+                  onClick={() => {
+                    closeStageView(view.id);
+                  }}
+                >
+                  x
+                </button>
+              </div>
+            ))}
+          </div>
+          {unopenedViews.length === 0 ? null : (
+            <select
+              aria-label="Open stage view"
+              className="stage-open"
+              value=""
+              onChange={(event) => {
+                const id = event.target.value;
+
+                if (id !== '') {
+                  openStageView(id);
+                }
+              }}
+            >
+              <option value="">Open view...</option>
+              {unopenedViews.map((view) => (
+                <option key={view.id} value={view.id}>
+                  {view.title}
+                </option>
+              ))}
+            </select>
+          )}
+        </div>
+        {openViews.length === 0 ? (
+          <p className="stage-empty">No stage views open.</p>
+        ) : null}
+        <div className="stage-body">
+          {openViews.map((view) => (
+            <StageFrame
+              key={view.id}
+              view={view}
+              active={view.id === activeId}
+            />
+          ))}
+        </div>
+      </section>
       <section>
         <h2>Plugins</h2>
         <p>
@@ -86,7 +303,9 @@ export function App() {
                 <button
                   type="button"
                   onClick={() => {
-                    void window.felyrics.plugins.disable(plugin.id).then(showList);
+                    void window.felyrics.plugins
+                      .disable(plugin.id)
+                      .then(showList);
                   }}
                 >
                   Disable
@@ -95,7 +314,9 @@ export function App() {
                 <button
                   type="button"
                   onClick={() => {
-                    void window.felyrics.plugins.enable(plugin.id).then(showList);
+                    void window.felyrics.plugins
+                      .enable(plugin.id)
+                      .then(showList);
                   }}
                 >
                   Enable
