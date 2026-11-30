@@ -29,13 +29,20 @@ export interface PluginProtocolOptions {
 const PLUGIN_ID = /^[a-z0-9]+(?:-[a-z0-9]+)*\.[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
 /**
+ * The first id segment is also a directory name, and Windows reserves these
+ * device names; the manifest validators refuse them, so the scheme does too.
+ */
+const RESERVED_DEVICE = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
+
+/**
  * The types a plugin page can reference, named explicitly. The renderer's table
  * lives in `app-assets.ts`; this module is imported directly by `node --test`,
  * where a runtime `.js` import of another source file does not resolve, so the
- * two lists are kept in step by hand. `application/octet-stream` is the safe
- * default: a script or a module refused for its type fails far from the cause.
+ * two lists are kept in step by hand and `mime-parity.test.mjs` fails when they
+ * diverge. `application/octet-stream` is the safe default: a script or a module
+ * refused for its type fails far from the cause.
  */
-const MIME_TYPES: Readonly<Record<string, string>> = {
+export const MIME_TYPES: Readonly<Record<string, string>> = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
   '.mjs': 'text/javascript; charset=utf-8',
@@ -56,7 +63,7 @@ const MIME_TYPES: Readonly<Record<string, string>> = {
   '.flac': 'audio/flac',
 };
 
-function contentTypeFor(file: string): string {
+export function contentTypeFor(file: string): string {
   return MIME_TYPES[extname(file).toLowerCase()] ?? 'application/octet-stream';
 }
 
@@ -118,6 +125,10 @@ function parsePluginUrl(url: string): PluginRequest | null {
   }
 
   if (!PLUGIN_ID.test(parsed.host)) {
+    return null;
+  }
+
+  if (RESERVED_DEVICE.test(parsed.host.slice(0, parsed.host.indexOf('.')))) {
     return null;
   }
 

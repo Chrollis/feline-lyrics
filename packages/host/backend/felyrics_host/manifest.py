@@ -24,6 +24,11 @@ from .errors import ServiceError
 SUPPORTED_API = 1
 
 _SHORT = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*\Z")
+# The id is also a directory name, and Windows reserves these device names in
+# every directory. Only the first segment is a directory name of its own.
+_RESERVED_DEVICE = re.compile(
+    r"(?:con|prn|aux|nul|com[1-9]|lpt[1-9])\Z", re.IGNORECASE
+)
 _TARGET = re.compile(r"[A-Za-z_][A-Za-z0-9_.]*:[A-Za-z_][A-Za-z0-9_]*\Z")
 _SEMVER = re.compile(
     r"\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?\Z"
@@ -326,6 +331,10 @@ def _derive_id(
             _issue(issues, "name", "each segment must be lowercase kebab")
             return None
 
+        if _RESERVED_DEVICE.match(scope):
+            _issue(issues, "name", "must not be a Windows reserved device name")
+            return None
+
         if publisher is not None:
             _issue(issues, "publisher", "a scoped name must not declare publisher")
 
@@ -341,6 +350,10 @@ def _derive_id(
 
     if not _SHORT.match(publisher):
         _issue(issues, "publisher", "must be lowercase kebab")
+        return None
+
+    if _RESERVED_DEVICE.match(publisher):
+        _issue(issues, "publisher", "must not be a Windows reserved device name")
         return None
 
     return f"{publisher}.{name}"

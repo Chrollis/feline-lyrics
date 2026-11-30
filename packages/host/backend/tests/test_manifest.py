@@ -89,6 +89,46 @@ class ManifestTest(unittest.TestCase):
 
         self.assertEqual(manifest.id, "felyrics.echo")
 
+    def test_a_windows_reserved_device_name_cannot_lead_the_id(self):
+        for word in ("con", "prn", "aux", "nul", "com1", "lpt1"):
+            scoped = self.package()
+            scoped["name"] = f"@{word}/media"
+
+            error = self.expect("core/manifest-invalid", scoped)
+            self.assertEqual(
+                [issue["path"] for issue in error.issues], ["name"]
+            )
+
+            plain = self.package()
+            plain["name"] = "media"
+            plain["publisher"] = word
+
+            error = self.expect("core/manifest-invalid", plain)
+            self.assertEqual(
+                [issue["path"] for issue in error.issues], ["publisher"]
+            )
+
+    def test_a_reserved_word_away_from_the_first_segment_is_accepted(self):
+        cases = (
+            ("@console/media", "console.media"),
+            ("@con-sole/media", "con-sole.media"),
+            ("@media/con", "media.con"),
+        )
+
+        for name, directory in cases:
+            package = self.package()
+            package["name"] = name
+
+            manifest = load_manifest(self.write(package, directory))
+            self.assertEqual(manifest.id, directory)
+
+        plain = self.package()
+        plain["name"] = "con"
+        plain["publisher"] = "media"
+
+        manifest = load_manifest(self.write(plain, "media.con"))
+        self.assertEqual(manifest.id, "media.con")
+
     def test_a_scoped_name_must_not_declare_publisher(self):
         package = self.package()
         package["publisher"] = "felyrics"

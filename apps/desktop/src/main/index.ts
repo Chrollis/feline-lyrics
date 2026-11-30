@@ -365,9 +365,11 @@ async function start(force = false): Promise<void> {
 }
 
 /**
- * Discovers the builtin plugins and starts the ones whose TS face runs in a
- * utility process. A `renderer`-host plugin stays `PENDING` until the renderer
- * host exists; discovery has already proved its manifest.
+ * Discovers the plugins under the builtin and user roots, then starts every
+ * builtin. A user plugin is provisioned later through the renderer's
+ * `plugin:enable`; v1 has no host field, so the utility face is the only face
+ * and a manifest that declares `felyrics.host` or `felyrics.workers` is refused
+ * as invalid. Discovery has already proved each manifest it returns.
  */
 async function enableBuiltinPlugins(pythonVersion: string): Promise<void> {
   const discovery = await discoverPlugins(

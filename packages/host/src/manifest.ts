@@ -81,6 +81,9 @@ export interface LoadManifestOptions {
 }
 
 const SHORT = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+// The id is also a directory name, and Windows reserves these device names in
+// every directory. Only the first segment is a directory name of its own.
+const RESERVED_DEVICE = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
 const MODULE = /^[A-Za-z_][A-Za-z0-9_.]*$/;
 const ATTRIBUTE = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const SEMVER = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
@@ -393,6 +396,12 @@ function deriveId(
       return null;
     }
 
+    if (RESERVED_DEVICE.test(scope)) {
+      issue(issues, 'name', 'must not be a Windows reserved device name');
+
+      return null;
+    }
+
     if (publisher !== null) {
       issue(issues, 'publisher', 'a scoped name must not declare publisher');
     }
@@ -414,6 +423,12 @@ function deriveId(
 
   if (!SHORT.test(publisher)) {
     issue(issues, 'publisher', 'must be lowercase kebab');
+
+    return null;
+  }
+
+  if (RESERVED_DEVICE.test(publisher)) {
+    issue(issues, 'publisher', 'must not be a Windows reserved device name');
 
     return null;
   }

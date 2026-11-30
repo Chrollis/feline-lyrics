@@ -170,6 +170,21 @@ test('refuses a host that is not a manifest id', async (t) => {
   }
 });
 
+test('refuses a Windows reserved device name as the host', async (t) => {
+  const { directory } = await packageFixture(t);
+
+  for (const word of ['con', 'prn', 'aux', 'nul', 'com1', 'lpt1']) {
+    const id = `${word}.media`;
+    const response = await answerPluginRequest(
+      `plugin://${id}/index.html`,
+      [{ id, directory }],
+      { devOrigin: null },
+    );
+
+    assert.equal(response.status, 404, id);
+  }
+});
+
 test('refuses traversal, absolute paths, NUL and broken escapes', async (t) => {
   const { directory, outside } = await packageFixture(t);
   const packages = [{ id: ID, directory }];

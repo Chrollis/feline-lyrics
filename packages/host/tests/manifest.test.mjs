@@ -104,6 +104,68 @@ test('a plain name with publisher derives the same shape of id', async () => {
   assert.equal(manifest.id, 'felyrics.echo');
 });
 
+test('a Windows reserved device name cannot lead the derived id', async () => {
+  const reserved = ['con', 'prn', 'aux', 'nul', 'com1', 'lpt1'];
+
+  for (const word of reserved) {
+    const scoped = copy(BASE);
+    scoped.name = `@${word}/media`;
+
+    const scopedPath = await fixture(scoped);
+
+    await assert.rejects(loadManifest(scopedPath), (error) => {
+      assert.equal(error.code, 'core/manifest-invalid');
+      assert.deepEqual(
+        error.issues.map((entry) => entry.path),
+        ['name'],
+      );
+
+      return true;
+    });
+
+    const plain = copy(BASE);
+    plain.name = 'media';
+    plain.publisher = word;
+
+    const plainPath = await fixture(plain);
+
+    await assert.rejects(loadManifest(plainPath), (error) => {
+      assert.equal(error.code, 'core/manifest-invalid');
+      assert.deepEqual(
+        error.issues.map((entry) => entry.path),
+        ['publisher'],
+      );
+
+      return true;
+    });
+  }
+});
+
+test('a reserved word is fine away from the first segment', async () => {
+  const scoped = [
+    ['@console/media', 'console.media'],
+    ['@con-sole/media', 'con-sole.media'],
+    ['@media/con', 'media.con'],
+  ];
+
+  for (const [name, directory] of scoped) {
+    const pkg = copy(BASE);
+    pkg.name = name;
+
+    const manifest = await loadManifest(await fixture(pkg, directory));
+
+    assert.equal(manifest.id, directory);
+  }
+
+  const plain = copy(BASE);
+  plain.name = 'con';
+  plain.publisher = 'media';
+
+  const manifest = await loadManifest(await fixture(plain, 'media.con'));
+
+  assert.equal(manifest.id, 'media.con');
+});
+
 test('a plain name without publisher is refused', async () => {
   const pkg = copy(BASE);
   pkg.name = 'echo';
