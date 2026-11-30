@@ -13,7 +13,6 @@
   ],
   "felyrics": {
     "api": 1,
-    "host": "utility",
     "backend": {
       "python": "felyrics_media.serve:serve"
     },

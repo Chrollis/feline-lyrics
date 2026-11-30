@@ -13,15 +13,18 @@ import { isAbsolute, join, resolve } from 'node:path';
  */
 
 export const PLUGIN_API = 1;
-export const PLUGIN_HOSTS = ['renderer', 'utility'] as const;
-export const WORKER_LIMIT = 8;
-
-export type PluginHost = (typeof PLUGIN_HOSTS)[number];
 
 /** The `python` key of `felyrics.backend`, already split at the colon. */
 export interface PythonTarget {
   readonly module: string;
   readonly attribute: string;
+}
+
+/** One stage view the plugin contributes; `entry` stays package-relative. */
+export interface StageView {
+  readonly id: string;
+  readonly title: string;
+  readonly entry: string;
 }
 
 export interface PluginManifest {
@@ -32,7 +35,6 @@ export interface PluginManifest {
   readonly version: string;
   readonly author: string;
   readonly api: number;
-  readonly host: PluginHost;
   /** The TypeScript entry point, relative to the package directory. */
   readonly main: string;
   readonly types?: string;
@@ -42,6 +44,7 @@ export interface PluginManifest {
   readonly internal: readonly string[];
   readonly errors: readonly string[];
   readonly jobs: readonly string[];
+  readonly stageViews: readonly StageView[];
 }
 
 export interface ManifestIssue {
@@ -78,6 +81,9 @@ export interface LoadManifestOptions {
 }
 
 const SHORT = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+// The id is also a directory name, and Windows reserves these device names in
+// every directory. Only the first segment is a directory name of its own.
+const RESERVED_DEVICE = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
 const MODULE = /^[A-Za-z_][A-Za-z0-9_.]*$/;
 const ATTRIBUTE = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const SEMVER = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
@@ -85,10 +91,8 @@ const ENGINE = /^(>=|<=|==|>|<)(\d+)\.(\d+)$/;
 
 const FELYRICS_KEYS = new Set([
   'api',
-  'host',
   'backend',
   'engines',
-  'workers',
   'contributes',
 ]);
 const BACKEND_KEYS = new Set(['python', 'exec']);
@@ -97,7 +101,9 @@ const CONTRIBUTES_KEYS = new Set([
   'internal',
   'errors',
   'jobs',
+  'stageViews',
 ]);
+const STAGE_VIEW_KEYS = new Set(['id', 'title', 'entry']);
 
 export function isShortName(value: unknown): value is string {
   return typeof value === 'string' && SHORT.test(value);
@@ -146,18 +152,6 @@ export async function loadManifest(
     issue(issues, 'felyrics.api', 'must be an integer');
   } else {
     api = apiValue;
-  }
-
-  const hostValue = felyrics['host'];
-  let host: PluginHost | null = null;
-
-  if (
-    typeof hostValue !== 'string' ||
-    !(PLUGIN_HOSTS as readonly string[]).includes(hostValue)
-  ) {
-    issue(issues, 'felyrics.host', `must be one of ${PLUGIN_HOSTS.join(', ')}`);
-  } else {
-    host = hostValue as PluginHost;
   }
 
   const backend = felyrics['backend'];
@@ -239,37 +233,12 @@ export async function loadManifest(
     );
   }
 
-  const workers = felyrics['workers'];
-
-  if (workers !== undefined) {
-    if (!isRecord(workers)) {
-      issue(issues, 'felyrics.workers', 'must be an object');
-    } else {
-      if (Object.keys(workers).length > WORKER_LIMIT) {
-        issue(
-          issues,
-          'felyrics.workers',
-          `at most ${WORKER_LIMIT} workers per plugin`,
-        );
-      }
-
-      for (const [workerName, entry] of Object.entries(workers)) {
-        const path = `felyrics.workers.${workerName}`;
-
-        if (!isShortName(workerName)) {
-          issue(issues, path, 'must be lowercase kebab');
-        } else {
-          relative(entry, path, issues);
-        }
-      }
-    }
-  }
-
   const contributes = felyrics['contributes'];
   let methods: string[] = [];
   let internal: string[] = [];
   let errors: string[] = [];
   let jobs: string[] = [];
+  let stageViews: StageView[] = [];
 
   if (!isRecord(contributes)) {
     issue(
@@ -307,6 +276,7 @@ export async function loadManifest(
       path: 'felyrics.contributes.jobs',
       issues,
     });
+    stageViews = stageViewList(contributes, issues);
   }
 
   if (issues.length > 0) {
@@ -355,7 +325,6 @@ export async function loadManifest(
     version: version as string,
     author: packageJson['author'] as string,
     api: api as number,
-    host: host as PluginHost,
     main: main as string,
     ...(types !== null ? { types } : {}),
     ...(python !== null ? { python } : {}),
@@ -364,6 +333,7 @@ export async function loadManifest(
     internal,
     errors,
     jobs,
+    stageViews,
   };
 }
 
@@ -426,6 +396,12 @@ function deriveId(
       return null;
     }
 
+    if (RESERVED_DEVICE.test(scope)) {
+      issue(issues, 'name', 'must not be a Windows reserved device name');
+
+      return null;
+    }
+
     if (publisher !== null) {
       issue(issues, 'publisher', 'a scoped name must not declare publisher');
     }
@@ -447,6 +423,12 @@ function deriveId(
 
   if (!SHORT.test(publisher)) {
     issue(issues, 'publisher', 'must be lowercase kebab');
+
+    return null;
+  }
+
+  if (RESERVED_DEVICE.test(publisher)) {
+    issue(issues, 'publisher', 'must not be a Windows reserved device name');
 
     return null;
   }
@@ -586,6 +568,61 @@ function shortList(input: ShortListInput): string[] {
   }
 
   return names;
+}
+
+function stageViewList(
+  container: Record<string, unknown>,
+  issues: ManifestIssue[],
+): StageView[] {
+  const path = 'felyrics.contributes.stageViews';
+
+  if (!('stageViews' in container)) {
+    return [];
+  }
+
+  const value = container['stageViews'];
+
+  if (!Array.isArray(value)) {
+    issue(issues, path, 'must be an array of views');
+
+    return [];
+  }
+
+  const views: StageView[] = [];
+  const ids = new Set<string>();
+
+  value.forEach((item, index) => {
+    const at = `${path}[${index}]`;
+
+    if (!isRecord(item)) {
+      issue(issues, at, 'must be an object');
+
+      return;
+    }
+
+    refuseUnknown(item, STAGE_VIEW_KEYS, at, issues);
+
+    const id = item['id'];
+    let viewId: string | null = null;
+
+    if (!isShortName(id)) {
+      issue(issues, `${at}.id`, 'must be lowercase kebab');
+    } else if (ids.has(id)) {
+      issue(issues, `${at}.id`, `${id} is listed twice`);
+    } else {
+      ids.add(id);
+      viewId = id;
+    }
+
+    const title = text(item['title'], `${at}.title`, issues);
+    const entry = relative(item['entry'], `${at}.entry`, issues);
+
+    if (viewId !== null && title !== null && entry !== null) {
+      views.push({ id: viewId, title, entry });
+    }
+  });
+
+  return views;
 }
 
 function refuseUnknown(

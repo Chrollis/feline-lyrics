@@ -7,8 +7,8 @@ import {
   shutdownHosts,
 } from '../src/main/plugin-boot.ts';
 
-function plugin(id, host, root) {
-  return { manifest: { id, host }, root };
+function plugin(id, root, extra = {}) {
+  return { manifest: { id, ...extra }, root };
 }
 
 function hosts() {
@@ -22,16 +22,16 @@ function hosts() {
   };
 }
 
-test('it enables the builtin utility plugins only', async () => {
+test('it enables every builtin plugin', async () => {
   const target = hosts();
 
   await enableBuiltinHosts(target, [
-    plugin('felyrics.media', 'utility', 'builtin'),
-    plugin('felyrics.panel', 'renderer', 'builtin'),
-    plugin('someone.echo', 'utility', 'user'),
+    plugin('felyrics.media', 'builtin'),
+    plugin('felyrics.panel', 'builtin', { host: 'renderer' }),
+    plugin('someone.echo', 'user'),
   ]);
 
-  assert.deepEqual(target.enabled, ['felyrics.media']);
+  assert.deepEqual(target.enabled, ['felyrics.media', 'felyrics.panel']);
 });
 
 test('a failed builtin enable fails the startup with its id', async () => {
@@ -42,7 +42,7 @@ test('a failed builtin enable fails the startup with its id', async () => {
   };
 
   await assert.rejects(
-    enableBuiltinHosts(target, [plugin('felyrics.media', 'utility', 'builtin')]),
+    enableBuiltinHosts(target, [plugin('felyrics.media', 'builtin')]),
     (error) => {
       assert.equal(error.code, 'core/backend-failed');
       assert.match(error.message, /felyrics\.media/);
@@ -61,7 +61,7 @@ test('a failed user plugin is not enabled and cannot fail the startup', async ()
   };
 
   await enableBuiltinHosts(target, [
-    plugin('someone.echo', 'utility', 'user'),
+    plugin('someone.echo', 'user'),
   ]);
 });
 
@@ -82,7 +82,7 @@ test('a retry stops the previous hosts before creating the next table', async ()
 
   const hosts = await restartBuiltinHosts(
     previous,
-    [plugin('felyrics.media', 'utility', 'builtin')],
+    [plugin('felyrics.media', 'builtin')],
     () => {
       order.push('create');
 
@@ -112,8 +112,8 @@ test('a failed enable closes the hosts it already started', async () => {
     restartBuiltinHosts(
       undefined,
       [
-        plugin('felyrics.first', 'utility', 'builtin'),
-        plugin('felyrics.second', 'utility', 'builtin'),
+        plugin('felyrics.first', 'builtin'),
+        plugin('felyrics.second', 'builtin'),
       ],
       () => next,
     ),

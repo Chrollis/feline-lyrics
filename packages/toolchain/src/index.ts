@@ -19,6 +19,7 @@ export {
 export {
   assertWritableRoots,
   defaultSettings,
+  ensureSettingsFile,
   loadSettings,
   resolveSettingsPath,
   type Settings,

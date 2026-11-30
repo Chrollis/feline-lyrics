@@ -73,12 +73,12 @@ function manifest(directory, overrides = {}) {
     version: '1.0.0',
     author: 'tester',
     api: 1,
-    host: 'utility',
     main: 'index.mjs',
     methods: ['echo'],
     internal: [],
     errors: [],
     jobs: [],
+    stageViews: [],
     ...overrides,
   };
 }
@@ -548,6 +548,7 @@ test('the host table lists plugins and routes by id', async (t) => {
       id: 'fixtures.echo',
       state: 'ACTIVE',
       methods: ['fixtures.echo/echo'],
+      stageViews: [],
     },
   ]);
   assert.deepEqual(await hosts.request('fixtures.echo/echo', { value: 3 }), {
@@ -574,6 +575,7 @@ test('a manifest installed later joins the table as PENDING', async () => {
       id: 'fixtures.echo',
       state: 'PENDING',
       methods: ['fixtures.echo/echo'],
+      stageViews: [],
     },
   ]);
 

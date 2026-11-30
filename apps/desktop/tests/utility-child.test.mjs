@@ -32,7 +32,6 @@ async function fixturePlugin(root) {
       main: 'index.mjs',
       felyrics: {
         api: 1,
-        host: 'utility',
         contributes: { methods: ['echo'] },
       },
     }),
@@ -108,7 +107,6 @@ test('a manifest whose main does not exist fails the activation', async (t) => {
       main: 'index.mjs',
       felyrics: {
         api: 1,
-        host: 'utility',
         contributes: { methods: ['echo'] },
       },
     }),

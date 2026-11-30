@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
@@ -7,6 +7,7 @@ import { test } from 'node:test';
 import {
   assertWritableRoots,
   defaultSettings,
+  ensureSettingsFile,
   loadSettings,
   resolveSettingsPath,
   ToolchainError,
@@ -36,6 +37,21 @@ async function rejects(text, expectedPath) {
 
     return true;
   });
+}
+
+async function withSettingsFile(initial, fn) {
+  const directory = await mkdtemp(join(tmpdir(), 'felyrics-settings-file-'));
+  const file = join(directory, 'settings.json');
+
+  try {
+    if (initial !== undefined) {
+      await writeFile(file, initial, 'utf8');
+    }
+
+    return await fn(file);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
 }
 
 test('development defaults hang off the checkout', () => {
@@ -83,6 +99,100 @@ test('accepts a UTF-8 BOM before the JSON', async () => {
   assert.deepEqual(await loadText(`\uFEFF${JSON.stringify({ cacheDir })}`), {
     cacheDir,
   });
+});
+
+test('creates a null-filled settings file when missing', async () => {
+  await withSettingsFile(undefined, async (file) => {
+    await ensureSettingsFile(file);
+    assert.equal(
+      await readFile(file, 'utf8'),
+      '{\n  "backendRoot": null,\n  "cacheDir": null,\n  "tempDir": null,\n  "userPluginsRoot": null\n}\n',
+    );
+  });
+});
+
+test('adds missing keys as null and keeps existing values', async () => {
+  const backendRoot = resolve('existing-backend');
+  const cacheDir = resolve('existing-cache');
+
+  await withSettingsFile(
+    JSON.stringify({ cacheDir, backendRoot }),
+    async (file) => {
+      await ensureSettingsFile(file);
+      const saved = JSON.parse(await readFile(file, 'utf8'));
+
+      assert.deepEqual(saved, {
+        backendRoot,
+        cacheDir,
+        tempDir: null,
+        userPluginsRoot: null,
+      });
+      assert.deepEqual(Object.keys(saved), [
+        'backendRoot',
+        'cacheDir',
+        'tempDir',
+        'userPluginsRoot',
+      ]);
+    },
+  );
+});
+
+test('treats null entries as unset', async () => {
+  const cacheDir = resolve('null-cache');
+  const settings = {
+    backendRoot: null,
+    cacheDir,
+    tempDir: null,
+    userPluginsRoot: null,
+  };
+
+  assert.deepEqual(await loadText(JSON.stringify(settings)), { cacheDir });
+});
+
+test('does not rewrite an all-null file', async () => {
+  const source =
+    '{"backendRoot": null, "cacheDir": null, "tempDir": null, "userPluginsRoot": null}';
+
+  await withSettingsFile(source, async (file) => {
+    await ensureSettingsFile(file);
+    assert.equal(await readFile(file, 'utf8'), source);
+  });
+});
+
+test('leaves an invalid file unchanged and throws', async () => {
+  for (const [text, expectedPath] of [
+    ['{"cacheDir":', 'settings.json'],
+    ['{"cache-root":"C:\\\\cache"}', 'settings.json.cache-root'],
+    ['{"cacheDir":42}', 'settings.json.cacheDir'],
+  ]) {
+    await withSettingsFile(text, async (file) => {
+      await assert.rejects(ensureSettingsFile(file), (error) => {
+        assert.ok(error instanceof ToolchainError);
+        assert.equal(error.code, 'settings/invalid');
+        assert.equal(error.context.path, expectedPath);
+
+        return true;
+      });
+      assert.equal(await readFile(file, 'utf8'), text);
+    });
+  }
+});
+
+test('accepts a BOM when completing the file', async () => {
+  const cacheDir = resolve('bom-completion-cache');
+
+  await withSettingsFile(
+    `\uFEFF${JSON.stringify({ cacheDir })}`,
+    async (file) => {
+      await ensureSettingsFile(file);
+      const saved = JSON.parse(await readFile(file, 'utf8'));
+
+      assert.equal(saved.cacheDir, cacheDir);
+      assert.equal(saved.backendRoot, null);
+      assert.equal(saved.tempDir, null);
+      assert.equal(saved.userPluginsRoot, null);
+    },
+  );
 });
 
 test('reads the four writable roots', async () => {

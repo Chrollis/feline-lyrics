@@ -22,27 +22,31 @@ from typing import Any
 from .errors import ServiceError
 
 SUPPORTED_API = 1
-HOSTS = ("renderer", "utility")
-WORKER_LIMIT = 8
 
 _SHORT = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*\Z")
+# The id is also a directory name, and Windows reserves these device names in
+# every directory. Only the first segment is a directory name of its own.
+_RESERVED_DEVICE = re.compile(
+    r"(?:con|prn|aux|nul|com[1-9]|lpt[1-9])\Z", re.IGNORECASE
+)
 _TARGET = re.compile(r"[A-Za-z_][A-Za-z0-9_.]*:[A-Za-z_][A-Za-z0-9_]*\Z")
 _SEMVER = re.compile(
     r"\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?\Z"
 )
 _ENGINE = re.compile(r"(>=|<=|==|>|<)(\d+)\.(\d+)\Z")
 
-_FELYRICS_KEYS = frozenset(
-    {"api", "host", "backend", "engines", "workers", "contributes"}
-)
+_FELYRICS_KEYS = frozenset({"api", "backend", "engines", "contributes"})
 _BACKEND_KEYS = frozenset({"python", "exec"})
-_CONTRIBUTES_KEYS = frozenset({"methods", "internal", "errors", "jobs"})
+_CONTRIBUTES_KEYS = frozenset(
+    {"methods", "internal", "errors", "jobs", "stageViews"}
+)
+_STAGE_VIEW_KEYS = frozenset({"id", "title", "entry"})
 
 Issue = dict[str, str]
 
 
 def is_short_name(name: Any) -> bool:
-    """The one spelling rule for ids, method names, jobs and workers."""
+    """The one spelling rule for ids, method names and jobs."""
 
     return isinstance(name, str) and _SHORT.match(name) is not None
 
@@ -66,19 +70,28 @@ class PluginError(ServiceError):
 
 
 @dataclass(frozen=True, slots=True)
+class StageView:
+    """One stage view the plugin contributes; `entry` stays package-relative."""
+
+    id: str
+    title: str
+    entry: str
+
+
+@dataclass(frozen=True, slots=True)
 class PluginManifest:
     """Everything the host needs from package.json, already validated."""
 
     id: str
     directory: Path
     api: int
-    host: str
     python: str | None
     engines_python: str | None
     methods: tuple[str, ...]
     internal: tuple[str, ...]
     errors: tuple[str, ...]
     jobs: tuple[str, ...]
+    stage_views: tuple[StageView, ...]
 
 
 def load_manifest(directory: Path) -> PluginManifest:
@@ -116,14 +129,6 @@ def load_manifest(directory: Path) -> PluginManifest:
         _issue(issues, "felyrics.api", "must be an integer")
     else:
         api = api_value
-
-    host = felyrics.get("host")
-    if not isinstance(host, str) or host not in HOSTS:
-        _issue(
-            issues,
-            "felyrics.host",
-            f"must be one of {', '.join(HOSTS)}",
-        )
 
     backend = felyrics.get("backend")
     backend_label: str | None = None
@@ -182,32 +187,12 @@ def load_manifest(directory: Path) -> PluginManifest:
             "is only allowed with a python backend",
         )
 
-    workers = felyrics.get("workers")
-
-    if workers is not None:
-        if not isinstance(workers, dict):
-            _issue(issues, "felyrics.workers", "must be an object")
-        else:
-            if len(workers) > WORKER_LIMIT:
-                _issue(
-                    issues,
-                    "felyrics.workers",
-                    f"at most {WORKER_LIMIT} workers per plugin",
-                )
-
-            for worker_name, entry in workers.items():
-                path = f"felyrics.workers.{worker_name}"
-
-                if not is_short_name(worker_name):
-                    _issue(issues, path, "must be lowercase kebab")
-                else:
-                    _relative(entry, path, issues)
-
     contributes = felyrics.get("contributes")
     methods: tuple[str, ...] = ()
     internal: tuple[str, ...] = ()
     errors: tuple[str, ...] = ()
     jobs: tuple[str, ...] = ()
+    stage_views: tuple[StageView, ...] = ()
 
     if not isinstance(contributes, dict):
         _issue(
@@ -249,13 +234,13 @@ def load_manifest(directory: Path) -> PluginManifest:
             issues,
             required=False,
         )
+        stage_views = _stage_views(contributes, issues)
 
     if issues:
         raise _invalid(issues)
 
     assert plugin_id is not None
     assert api is not None
-    assert isinstance(host, str)
 
     if directory.name != plugin_id:
         raise PluginError(
@@ -300,13 +285,13 @@ def load_manifest(directory: Path) -> PluginManifest:
         id=plugin_id,
         directory=directory,
         api=api,
-        host=host,
         python=python_target,
         engines_python=engines_python,
         methods=methods,
         internal=internal,
         errors=errors,
         jobs=jobs,
+        stage_views=stage_views,
     )
 
 
@@ -346,6 +331,10 @@ def _derive_id(
             _issue(issues, "name", "each segment must be lowercase kebab")
             return None
 
+        if _RESERVED_DEVICE.match(scope):
+            _issue(issues, "name", "must not be a Windows reserved device name")
+            return None
+
         if publisher is not None:
             _issue(issues, "publisher", "a scoped name must not declare publisher")
 
@@ -361,6 +350,10 @@ def _derive_id(
 
     if not _SHORT.match(publisher):
         _issue(issues, "publisher", "must be lowercase kebab")
+        return None
+
+    if _RESERVED_DEVICE.match(publisher):
+        _issue(issues, "publisher", "must not be a Windows reserved device name")
         return None
 
     return f"{publisher}.{name}"
@@ -424,7 +417,9 @@ def _relative(
 
     candidate = Path(text)
 
-    if candidate.is_absolute() or ".." in candidate.parts:
+    # `Path.is_absolute()` is false for a rooted path without a drive on
+    # Windows ("/ui/player.html"), while node's `path.isAbsolute()` refuses it.
+    if candidate.is_absolute() or candidate.root or ".." in candidate.parts:
         _issue(issues, path, "must stay inside the package")
         return None
 
@@ -470,6 +465,52 @@ def _short_list(
         _issue(issues, path, "must declare at least one name")
 
     return tuple(names)
+
+
+def _stage_views(
+    container: dict[str, Any], issues: list[Issue]
+) -> tuple[StageView, ...]:
+    path = "felyrics.contributes.stageViews"
+
+    if "stageViews" not in container:
+        return ()
+
+    value = container["stageViews"]
+
+    if not isinstance(value, list):
+        _issue(issues, path, "must be an array of views")
+        return ()
+
+    views: list[StageView] = []
+    ids: set[str] = set()
+
+    for index, item in enumerate(value):
+        at = f"{path}[{index}]"
+
+        if not isinstance(item, dict):
+            _issue(issues, at, "must be an object")
+            continue
+
+        _refuse_unknown(item, _STAGE_VIEW_KEYS, at, issues)
+
+        view_id: str | None = item.get("id")
+
+        if not is_short_name(view_id):
+            _issue(issues, f"{at}.id", "must be lowercase kebab")
+            view_id = None
+        elif view_id in ids:
+            _issue(issues, f"{at}.id", f"{view_id!r} is listed twice")
+            view_id = None
+        else:
+            ids.add(view_id)
+
+        title = _text(item.get("title"), f"{at}.title", issues)
+        entry = _relative(item.get("entry"), f"{at}.entry", issues)
+
+        if view_id is not None and title is not None and entry is not None:
+            views.append(StageView(view_id, title, entry))
+
+    return tuple(views)
 
 
 def _refuse_unknown(

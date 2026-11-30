@@ -27,12 +27,9 @@ export {
   loadManifest,
   ManifestError,
   PLUGIN_API,
-  PLUGIN_HOSTS,
-  WORKER_LIMIT,
   type LoadManifestOptions,
   type ManifestErrorCode,
   type ManifestIssue,
-  type PluginHost,
   type PluginManifest,
   type PythonTarget,
 } from './manifest.js';

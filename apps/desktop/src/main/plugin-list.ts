@@ -33,9 +33,19 @@ export function mergePluginList(
       id,
       state: 'FAILED' as const,
       methods: [],
+      stageViews: [],
       message: `${issue.code}: ${issue.message}`,
     };
   });
 
-  return [...hosts, ...failures];
+  return [
+    ...hosts.map((plugin) => ({
+      ...plugin,
+      stageViews: plugin.stageViews.map((view) => ({
+        ...view,
+        id: `${plugin.id}/${view.id}`,
+      })),
+    })),
+    ...failures,
+  ];
 }

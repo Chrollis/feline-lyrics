@@ -13,7 +13,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from felyrics_host.manifest import PluginError, load_manifest
+from felyrics_host.manifest import PluginError, StageView, load_manifest
 
 BASE = {
     "name": "@felyrics/echo",
@@ -22,7 +22,6 @@ BASE = {
     "main": "dist/index.js",
     "felyrics": {
         "api": 1,
-        "host": "renderer",
         "backend": {"python": "echo_plugin:serve"},
         "engines": {"python": ">=3.10"},
         "contributes": {
@@ -30,6 +29,12 @@ BASE = {
             "internal": ["probe"],
         },
     },
+}
+
+STAGE_VIEW = {
+    "id": "player",
+    "title": "Media player",
+    "entry": "ui/player.html",
 }
 
 
@@ -59,16 +64,20 @@ class ManifestTest(unittest.TestCase):
         self.assertEqual(caught.exception.code, code)
         return caught.exception
 
+    def issue_paths(self, package, directory="felyrics.echo"):
+        error = self.expect("core/manifest-invalid", package, directory)
+        return sorted(issue["path"] for issue in error.issues)
+
     def test_a_scoped_name_derives_the_id(self):
         manifest = load_manifest(self.write(self.package()))
 
         self.assertEqual(manifest.id, "felyrics.echo")
         self.assertEqual(manifest.api, 1)
-        self.assertEqual(manifest.host, "renderer")
         self.assertEqual(manifest.python, "echo_plugin:serve")
         self.assertEqual(manifest.engines_python, ">=3.10")
         self.assertEqual(manifest.methods, ("probe",))
         self.assertEqual(manifest.internal, ("probe",))
+        self.assertEqual(manifest.stage_views, ())
         self.assertEqual(manifest.directory.name, "felyrics.echo")
 
     def test_a_plain_name_with_publisher_derives_the_same_id(self):
@@ -79,6 +88,46 @@ class ManifestTest(unittest.TestCase):
         manifest = load_manifest(self.write(package))
 
         self.assertEqual(manifest.id, "felyrics.echo")
+
+    def test_a_windows_reserved_device_name_cannot_lead_the_id(self):
+        for word in ("con", "prn", "aux", "nul", "com1", "lpt1"):
+            scoped = self.package()
+            scoped["name"] = f"@{word}/media"
+
+            error = self.expect("core/manifest-invalid", scoped)
+            self.assertEqual(
+                [issue["path"] for issue in error.issues], ["name"]
+            )
+
+            plain = self.package()
+            plain["name"] = "media"
+            plain["publisher"] = word
+
+            error = self.expect("core/manifest-invalid", plain)
+            self.assertEqual(
+                [issue["path"] for issue in error.issues], ["publisher"]
+            )
+
+    def test_a_reserved_word_away_from_the_first_segment_is_accepted(self):
+        cases = (
+            ("@console/media", "console.media"),
+            ("@con-sole/media", "con-sole.media"),
+            ("@media/con", "media.con"),
+        )
+
+        for name, directory in cases:
+            package = self.package()
+            package["name"] = name
+
+            manifest = load_manifest(self.write(package, directory))
+            self.assertEqual(manifest.id, directory)
+
+        plain = self.package()
+        plain["name"] = "con"
+        plain["publisher"] = "media"
+
+        manifest = load_manifest(self.write(plain, "media.con"))
+        self.assertEqual(manifest.id, "media.con")
 
     def test_a_scoped_name_must_not_declare_publisher(self):
         package = self.package()
@@ -151,13 +200,25 @@ class ManifestTest(unittest.TestCase):
 
         self.assertIn("felyrics.api", [issue["path"] for issue in error.issues])
 
-    def test_host_must_be_renderer_or_utility(self):
+    def test_a_host_field_is_refused(self):
         package = self.package()
-        package["felyrics"]["host"] = "web"
+        package["felyrics"]["host"] = "renderer"
 
         error = self.expect("core/manifest-invalid", package)
 
-        self.assertIn("felyrics.host", [issue["path"] for issue in error.issues])
+        self.assertEqual(
+            [issue["path"] for issue in error.issues], ["felyrics.host"]
+        )
+
+    def test_a_workers_field_is_refused(self):
+        package = self.package()
+        package["felyrics"]["workers"] = {"build": "worker.js"}
+
+        error = self.expect("core/manifest-invalid", package)
+
+        self.assertEqual(
+            [issue["path"] for issue in error.issues], ["felyrics.workers"]
+        )
 
     def test_exec_is_not_a_backend(self):
         package = self.package()
@@ -311,6 +372,122 @@ class ManifestTest(unittest.TestCase):
             "felyrics.contributes.commands",
             [issue["path"] for issue in error.issues],
         )
+
+
+    def test_stage_views_are_carried_on_the_manifest(self):
+        package = self.package()
+        package["felyrics"]["contributes"]["stageViews"] = [STAGE_VIEW]
+
+        manifest = load_manifest(self.write(package))
+
+        self.assertEqual(
+            manifest.stage_views,
+            (StageView("player", "Media player", "ui/player.html"),),
+        )
+
+    def test_a_stage_view_id_is_required_and_lowercase_kebab(self):
+        views = [
+            {"title": "Player", "entry": "ui/player.html"},
+            {**STAGE_VIEW, "id": "Player"},
+            {**STAGE_VIEW, "id": ""},
+        ]
+
+        for view in views:
+            package = self.package()
+            package["felyrics"]["contributes"]["stageViews"] = [view]
+
+            self.assertEqual(
+                self.issue_paths(package),
+                ["felyrics.contributes.stageViews[0].id"],
+            )
+
+    def test_a_stage_view_title_is_required_and_non_empty(self):
+        views = [
+            {"id": "player", "entry": "ui/player.html"},
+            {**STAGE_VIEW, "title": ""},
+        ]
+
+        for view in views:
+            package = self.package()
+            package["felyrics"]["contributes"]["stageViews"] = [view]
+
+            self.assertEqual(
+                self.issue_paths(package),
+                ["felyrics.contributes.stageViews[0].title"],
+            )
+
+    def test_a_stage_view_entry_is_required_and_inside_the_package(self):
+        entries = [
+            None,
+            "",
+            "/ui/player.html",
+            "../player.html",
+            "ui/../player.html",
+        ]
+
+        for entry in entries:
+            view = {"id": "player", "title": "Media player"}
+
+            if entry is not None:
+                view["entry"] = entry
+
+            package = self.package()
+            package["felyrics"]["contributes"]["stageViews"] = [view]
+
+            self.assertEqual(
+                self.issue_paths(package),
+                ["felyrics.contributes.stageViews[0].entry"],
+            )
+
+    def test_stage_view_ids_are_unique_within_the_plugin(self):
+        package = self.package()
+        package["felyrics"]["contributes"]["stageViews"] = [
+            STAGE_VIEW,
+            {**STAGE_VIEW, "title": "Again"},
+        ]
+
+        self.assertEqual(
+            self.issue_paths(package),
+            ["felyrics.contributes.stageViews[1].id"],
+        )
+
+    def test_unknown_keys_inside_a_stage_view_are_refused(self):
+        package = self.package()
+        package["felyrics"]["contributes"]["stageViews"] = [
+            {**STAGE_VIEW, "widget": True}
+        ]
+
+        self.assertEqual(
+            self.issue_paths(package),
+            ["felyrics.contributes.stageViews[0].widget"],
+        )
+
+    def test_stage_views_must_be_an_array_of_view_objects(self):
+        package = self.package()
+        package["felyrics"]["contributes"]["stageViews"] = {}
+
+        self.assertEqual(
+            self.issue_paths(package),
+            ["felyrics.contributes.stageViews"],
+        )
+
+        package = self.package()
+        package["felyrics"]["contributes"]["stageViews"] = [True]
+
+        self.assertEqual(
+            self.issue_paths(package),
+            ["felyrics.contributes.stageViews[0]"],
+        )
+
+    def test_dock_views_and_bg_views_are_still_refused(self):
+        for key in ("dockViews", "bgViews"):
+            package = self.package()
+            package["felyrics"]["contributes"][key] = []
+
+            self.assertEqual(
+                self.issue_paths(package),
+                [f"felyrics.contributes.{key}"],
+            )
 
 
 if __name__ == "__main__":

@@ -21,6 +21,7 @@ const pluginsRoot = join(root, 'plugins');
 // here the repository root is the one place a developer would look, and the file
 // is ignored by git so a local mirror does not travel with the code.
 const mirrorsPath = join(root, 'mirrors.json');
+const settingsPath = join(root, 'settings.json');
 
 /**
  * The plugins a development environment must satisfy. The directory name is the
@@ -132,6 +133,12 @@ async function loadPaths(toolchain) {
 }
 
 async function setup(toolchain) {
+  try {
+    await toolchain.ensureSettingsFile(settingsPath);
+  } catch (error) {
+    fail(`cannot create ${settingsPath}: ${error.code ?? ''} ${error.message}`);
+  }
+
   const env = environment(toolchain);
   let mirrors;
 
