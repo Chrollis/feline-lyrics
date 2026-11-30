@@ -4,7 +4,6 @@ import { test } from 'node:test';
 import {
   BRIDGE_VERSION,
   HELLO_TIMEOUT_MS,
-  LOAD_GRACE_MS,
   MAX_MESSAGE_BYTES,
   READY_TIMEOUT_MS,
   createViewBridge,
@@ -231,7 +230,6 @@ function fakeIframe() {
   return {
     iframe,
     posted,
-    loadListeners,
     load() {
       for (const listener of [...loadListeners]) {
         listener();
@@ -403,7 +401,7 @@ test('the wrong ready token fails the view', async (t) => {
 });
 
 test('no hello fails the view when the deadline passes', (t) => {
-  const { bridge, environment, errors, frame } = makeBridge();
+  const { bridge, environment, errors } = makeBridge();
   t.after(() => bridge.close());
 
   assert.deepEqual(environment.delays(), [HELLO_TIMEOUT_MS]);
@@ -412,49 +410,27 @@ test('no hello fails the view when the deadline passes', (t) => {
 
   assert.deepEqual(errors, ['The plugin view did not send hello in time.']);
   assert.equal(environment.listeners.size, 0);
-  assert.equal(frame.loadListeners.size, 0);
   assert.equal(environment.timers.size, 0);
 });
 
-test('a loaded document gets a short grace before it must say hello', (t) => {
+test('a load event does not shorten the hello deadline', (t) => {
   const { bridge, environment, errors, frame } = makeBridge();
   t.after(() => bridge.close());
 
   frame.iframe.src = 'plugin://felyrics.media/ui/player.html';
-  frame.load();
-
-  assert.deepEqual(environment.delays(), [LOAD_GRACE_MS]);
-
-  environment.advance(LOAD_GRACE_MS);
-
-  assert.deepEqual(errors, ['The plugin view did not send hello in time.']);
-  assert.equal(environment.listeners.size, 0);
-  assert.equal(frame.loadListeners.size, 0);
-  assert.equal(environment.timers.size, 0);
-});
-
-test('the initial about:blank load does not start the grace', (t) => {
-  const { bridge, environment, frame } = makeBridge();
-  t.after(() => bridge.close());
-
   frame.load();
 
   assert.deepEqual(environment.delays(), [HELLO_TIMEOUT_MS]);
-});
 
-test('a hello after load cancels the load grace', (t) => {
-  const { bridge, environment, errors, frame } = makeBridge();
-  t.after(() => bridge.close());
-
-  frame.iframe.src = 'plugin://felyrics.media/ui/player.html';
-  frame.load();
-  sayHello(environment, frame);
-
-  assert.deepEqual(environment.delays(), [READY_TIMEOUT_MS]);
-
-  environment.advance(LOAD_GRACE_MS);
+  environment.advance(1_000);
 
   assert.deepEqual(errors, []);
+  assert.equal(environment.timers.size, 1);
+
+  environment.advance(HELLO_TIMEOUT_MS);
+
+  assert.deepEqual(errors, ['The plugin view did not send hello in time.']);
+  assert.equal(environment.timers.size, 0);
 });
 
 test('no ready fails the view when the deadline passes', (t) => {
@@ -532,7 +508,6 @@ test('close drops the listeners, timers, and the port', () => {
   port.close();
 
   assert.equal(environment.listeners.size, 0);
-  assert.equal(frame.loadListeners.size, 0);
   assert.equal(environment.timers.size, 0);
 
   environment.fire(

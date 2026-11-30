@@ -12,7 +12,6 @@ import type { IpcResult } from '../preload/api.js';
 export const BRIDGE_VERSION = 1;
 export const READY_TIMEOUT_MS = 5_000;
 export const HELLO_TIMEOUT_MS = 5_000;
-export const LOAD_GRACE_MS = 1_000;
 export const MAX_MESSAGE_BYTES = 1024 * 1024;
 
 /** The init envelope the iframe gets, with the one port it may use. */
@@ -248,7 +247,6 @@ export function createViewBridge(options: ViewBridgeOptions): ViewBridge {
   let port: MessagePort | null = null;
   let ready = false;
   let helloReceived = false;
-  let loadSeen = false;
   let closed = false;
   let timer: number | null = null;
 
@@ -284,7 +282,6 @@ export function createViewBridge(options: ViewBridgeOptions): ViewBridge {
     closed = true;
     clearTimer();
     environment.removeEventListener('message', onWindowMessage);
-    iframe.removeEventListener('load', onLoad);
 
     if (port !== null) {
       port.onmessage = null;
@@ -384,25 +381,6 @@ export function createViewBridge(options: ViewBridgeOptions): ViewBridge {
     void dispatch(id, request);
   }
 
-  /** A loaded document gets a short grace to say hello, not the full deadline. */
-  function onLoad(): void {
-    if (closed || helloReceived || loadSeen) {
-      return;
-    }
-
-    // The initial about:blank document is not the plugin page.
-    if (iframe.src === 'about:blank' || iframe.src === '') {
-      return;
-    }
-
-    loadSeen = true;
-    armTimer(() => {
-      if (!helloReceived) {
-        fail('The plugin view did not send hello in time.');
-      }
-    }, LOAD_GRACE_MS);
-  }
-
   function onWindowMessage(event: MessageEvent): void {
     if (closed || port !== null) {
       return;
@@ -421,7 +399,6 @@ export function createViewBridge(options: ViewBridgeOptions): ViewBridge {
     }
 
     environment.removeEventListener('message', onWindowMessage);
-    iframe.removeEventListener('load', onLoad);
     helloReceived = true;
     clearTimer();
 
@@ -445,7 +422,6 @@ export function createViewBridge(options: ViewBridgeOptions): ViewBridge {
   }
 
   environment.addEventListener('message', onWindowMessage);
-  iframe.addEventListener('load', onLoad);
   armTimer(() => {
     if (!helloReceived) {
       fail('The plugin view did not send hello in time.');
