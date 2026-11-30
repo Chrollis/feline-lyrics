@@ -152,6 +152,22 @@ export function isOwnPublicMethod(
   return methods.includes(`${pluginId}/${method}`);
 }
 
+/** The wire error for a view asking for a method its plugin does not publish. */
+export function unknownMethodError(
+  pluginId: string,
+  method: string,
+  methods: readonly string[],
+): { readonly code: string; readonly message: string } | null {
+  if (isOwnPublicMethod(pluginId, method, methods)) {
+    return null;
+  }
+
+  return {
+    code: 'protocol/unknown-method',
+    message: `The plugin has no public method named ${method}.`,
+  };
+}
+
 export function responseEnvelope(
   id: number,
   result: IpcResult<unknown>,
@@ -311,12 +327,14 @@ export function createViewBridge(options: ViewBridgeOptions): ViewBridge {
       return;
     }
 
-    if (!isOwnPublicMethod(pluginId, request.method, options.methods())) {
-      sendError(
-        id,
-        'protocol/bad-request',
-        `The plugin has no public method named ${request.method}.`,
-      );
+    const unknownMethod = unknownMethodError(
+      pluginId,
+      request.method,
+      options.methods(),
+    );
+
+    if (unknownMethod !== null) {
+      sendError(id, unknownMethod.code, unknownMethod.message);
       return;
     }
 

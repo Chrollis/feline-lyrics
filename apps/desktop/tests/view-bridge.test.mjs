@@ -11,6 +11,7 @@ import {
   pluginOrigin,
   requestId,
   responseEnvelope,
+  unknownMethodError,
 } from '../src/renderer/view-bridge.ts';
 
 const PLUGIN_ID = 'felyrics.media';
@@ -98,6 +99,18 @@ test('a view may call only a public method of its own plugin', () => {
     isOwnPublicMethod(PLUGIN_ID, 'felyrics.media/probe', METHODS),
     false,
   );
+});
+
+test('a method its plugin does not publish answers protocol/unknown-method', () => {
+  assert.equal(unknownMethodError(PLUGIN_ID, 'probe', METHODS), null);
+  assert.deepEqual(unknownMethodError(PLUGIN_ID, 'decode', METHODS), {
+    code: 'protocol/unknown-method',
+    message: 'The plugin has no public method named decode.',
+  });
+  assert.deepEqual(unknownMethodError('someone.other', 'probe', METHODS), {
+    code: 'protocol/unknown-method',
+    message: 'The plugin has no public method named probe.',
+  });
 });
 
 test('responses keep the request id and an optional error payload', () => {
