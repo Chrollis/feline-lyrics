@@ -27,6 +27,16 @@ export interface StageView {
   readonly entry: string;
 }
 
+export type DockLocation = 'left' | 'right' | 'bottom';
+
+/** One dock view the plugin contributes; `entry` stays package-relative. */
+export interface DockView {
+  readonly id: string;
+  readonly title: string;
+  readonly entry: string;
+  readonly defaultLocation: DockLocation;
+}
+
 export interface PluginManifest {
   /** `<publisher>.<name>` or `<scope>.<name>`; the plugin directory is named it. */
   readonly id: string;
@@ -45,6 +55,7 @@ export interface PluginManifest {
   readonly errors: readonly string[];
   readonly jobs: readonly string[];
   readonly stageViews: readonly StageView[];
+  readonly dockViews: readonly DockView[];
 }
 
 export interface ManifestIssue {
@@ -102,8 +113,15 @@ const CONTRIBUTES_KEYS = new Set([
   'errors',
   'jobs',
   'stageViews',
+  'dockViews',
 ]);
 const STAGE_VIEW_KEYS = new Set(['id', 'title', 'entry']);
+const DOCK_VIEW_KEYS = new Set(['id', 'title', 'entry', 'defaultLocation']);
+const DOCK_LOCATIONS: ReadonlySet<string> = new Set([
+  'left',
+  'right',
+  'bottom',
+]);
 
 export function isShortName(value: unknown): value is string {
   return typeof value === 'string' && SHORT.test(value);
@@ -239,6 +257,7 @@ export async function loadManifest(
   let errors: string[] = [];
   let jobs: string[] = [];
   let stageViews: StageView[] = [];
+  let dockViews: DockView[] = [];
 
   if (!isRecord(contributes)) {
     issue(
@@ -277,6 +296,7 @@ export async function loadManifest(
       issues,
     });
     stageViews = stageViewList(contributes, issues);
+    dockViews = dockViewList(contributes, stageViews, issues);
   }
 
   if (issues.length > 0) {
@@ -334,6 +354,7 @@ export async function loadManifest(
     errors,
     jobs,
     stageViews,
+    dockViews,
   };
 }
 
@@ -619,6 +640,83 @@ function stageViewList(
 
     if (viewId !== null && title !== null && entry !== null) {
       views.push({ id: viewId, title, entry });
+    }
+  });
+
+  return views;
+}
+
+function isDockLocation(value: unknown): value is DockLocation {
+  return typeof value === 'string' && DOCK_LOCATIONS.has(value);
+}
+
+function dockViewList(
+  container: Record<string, unknown>,
+  stageViews: readonly StageView[],
+  issues: ManifestIssue[],
+): DockView[] {
+  const path = 'felyrics.contributes.dockViews';
+
+  if (!('dockViews' in container)) {
+    return [];
+  }
+
+  const value = container['dockViews'];
+
+  if (!Array.isArray(value)) {
+    issue(issues, path, 'must be an array of views');
+
+    return [];
+  }
+
+  const views: DockView[] = [];
+  const ids = new Set(stageViews.map((view) => view.id));
+
+  value.forEach((item, index) => {
+    const at = `${path}[${index}]`;
+
+    if (!isRecord(item)) {
+      issue(issues, at, 'must be an object');
+
+      return;
+    }
+
+    refuseUnknown(item, DOCK_VIEW_KEYS, at, issues);
+
+    const id = item['id'];
+    let viewId: string | null = null;
+
+    if (!isShortName(id)) {
+      issue(issues, `${at}.id`, 'must be lowercase kebab');
+    } else if (ids.has(id)) {
+      issue(issues, `${at}.id`, `${id} is listed twice`);
+    } else {
+      ids.add(id);
+      viewId = id;
+    }
+
+    const title = text(item['title'], `${at}.title`, issues);
+    const entry = relative(item['entry'], `${at}.entry`, issues);
+    const defaultLocation = item['defaultLocation'];
+    let location: DockLocation | null = null;
+
+    if (!isDockLocation(defaultLocation)) {
+      issue(
+        issues,
+        `${at}.defaultLocation`,
+        `must be one of ${[...DOCK_LOCATIONS].join(', ')}`,
+      );
+    } else {
+      location = defaultLocation;
+    }
+
+    if (
+      viewId !== null &&
+      title !== null &&
+      entry !== null &&
+      location !== null
+    ) {
+      views.push({ id: viewId, title, entry, defaultLocation: location });
     }
   });
 

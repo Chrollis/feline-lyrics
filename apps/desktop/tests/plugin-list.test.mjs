@@ -10,6 +10,14 @@ const media = {
   stageViews: [
     { id: 'player', title: 'Media player', entry: 'ui/player.html' },
   ],
+  dockViews: [
+    {
+      id: 'inspector',
+      title: 'Media inspector',
+      entry: 'ui/inspector.html',
+      defaultLocation: 'right',
+    },
+  ],
 };
 
 test('a failure with a free id is listed under that id', () => {
@@ -74,7 +82,7 @@ test('two failures with the same directory name both survive', () => {
   );
 });
 
-test('no failures means the hosts with global stage view ids', () => {
+test('no failures means the hosts with global view ids', () => {
   const list = mergePluginList([media], []);
 
   assert.deepEqual(list, [
@@ -87,14 +95,30 @@ test('no failures means the hosts with global stage view ids', () => {
           entry: 'ui/player.html',
         },
       ],
+      dockViews: [
+        {
+          id: 'felyrics.media/inspector',
+          title: 'Media inspector',
+          entry: 'ui/inspector.html',
+          defaultLocation: 'right',
+        },
+      ],
     },
   ]);
   assert.deepEqual(media.stageViews, [
     { id: 'player', title: 'Media player', entry: 'ui/player.html' },
   ]);
+  assert.deepEqual(media.dockViews, [
+    {
+      id: 'inspector',
+      title: 'Media inspector',
+      entry: 'ui/inspector.html',
+      defaultLocation: 'right',
+    },
+  ]);
 });
 
-test('a failure row declares no stage views', () => {
+test('a failure row declares no views', () => {
   const list = mergePluginList([], [
     {
       directory: 'C:/plugins/someone.broken',
@@ -105,4 +129,5 @@ test('a failure row declares no stage views', () => {
   ]);
 
   assert.deepEqual(list[0].stageViews, []);
+  assert.deepEqual(list[0].dockViews, []);
 });
