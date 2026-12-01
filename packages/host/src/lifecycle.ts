@@ -119,6 +119,7 @@ export class PluginHandle {
     readonly reject: (error: Error) => void;
   } | null = null;
   private disposed: (() => void) | null = null;
+  private unloading: Promise<void> | null = null;
   private nextSeq = 0;
 
   constructor(manifest: PluginManifest, options: PluginHandleOptions) {
@@ -175,6 +176,13 @@ export class PluginHandle {
       return;
     }
 
+    // A second caller joins the disposal in flight instead of overwriting its
+    // resolver: only one dispose event ever arrives, so the shared promise is
+    // what both of them wait for.
+    if (this.stateValue === 'UNLOADING' && this.unloading !== null) {
+      return this.unloading;
+    }
+
     const channel = this.channel;
 
     if (channel === null) {
@@ -183,6 +191,17 @@ export class PluginHandle {
     }
 
     this.stateValue = 'UNLOADING';
+    const unloading = this.disposeChannel(channel);
+    this.unloading = unloading;
+
+    try {
+      await unloading;
+    } finally {
+      this.unloading = null;
+    }
+  }
+
+  private async disposeChannel(channel: PluginTransport): Promise<void> {
     const disposed = new Promise<void>((resolve) => {
       this.disposed = resolve;
     });

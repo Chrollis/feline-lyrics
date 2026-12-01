@@ -64,7 +64,8 @@ import {
 import { loadOrCreateMirrorConfig } from './mirror-config.js';
 import { installPickedPlugin } from './plugin-install-runtime.js';
 import { installPluginDirectory } from './plugin-install.js';
-import { removePluginFiles, uninstallPlugin } from './plugin-uninstall.js';
+import { removePluginFiles } from './plugin-uninstall.js';
+import { uninstallUserPlugin as uninstallUserPluginRuntime } from './plugin-uninstall-runtime.js';
 import { createQuitController } from './quit.js';
 import { parseSelfTestArgs, runPackagedKoffiSmoke } from './self-test.js';
 
@@ -455,9 +456,14 @@ async function enableBuiltinPlugins(pythonVersion: string): Promise<void> {
 
 /** Hosts plus the directories discovery could not turn into a plugin. */
 function listPlugins(): readonly PluginSummary[] {
-  return mergePluginList(pluginHosts?.list() ?? [], pluginFailures).map(
-    (summary) => ({ ...summary, builtin: builtinIds.has(summary.id) }),
-  );
+  return mergePluginList(pluginHosts?.list() ?? [], pluginFailures, {
+    user: new Set(
+      discoveredPlugins
+        .filter((plugin) => plugin.root === 'user')
+        .map((plugin) => plugin.manifest.id),
+    ),
+    builtin: builtinIds,
+  });
 }
 
 /**
@@ -636,42 +642,37 @@ async function disableUserPlugin(
 }
 
 /**
- * Forgets a plugin the app just uninstalled. The backend route goes first and
- * the host handle second, so a failure part-way still leaves a state the same
- * uninstall can retry from: the discovery entry is only dropped once the other
- * two are gone.
+ * Uninstalls one user plugin. The controller orders it against an enable in
+ * flight; the runtime finds the plugin (refusing a builtin or unknown id),
+ * disables it, removes the environment, the job files and the package, and only
+ * then forgets the backend route, the host handle and the discovery entry. The
+ * package is removed last, so a failure leaves a plugin the same call can retry.
  */
-async function forgetUserPlugin(id: string): Promise<void> {
-  await removeUserBackend(id);
-
-  if (pluginHosts !== null) {
-    pluginHosts.remove(id);
-  }
-
-  discoveredPlugins = discoveredPlugins.filter(
-    (plugin) => !(plugin.root === 'user' && plugin.manifest.id === id),
-  );
-  jobPluginIds.delete(id);
-}
-
-/**
- * Uninstalls one user plugin: disable (which waits an enable in flight), then
- * the three directories, then the runtime entries. The package directory is
- * discovered first so a builtin or unknown id changes nothing.
- */
-async function uninstallUserPlugin(
+async function uninstallUserPluginRequest(
   request: unknown,
 ): Promise<readonly PluginSummary[]> {
   const id = pluginIdFromRequest(request);
 
-  findUserPlugin(id);
-
-  return uninstallPlugin(id, {
-    disable: (target) => userPlugins.disable(target),
-    removeFiles: (target) => removePluginFiles(target, hostPaths()),
-    forget: forgetUserPlugin,
-    list: listPlugins,
-  });
+  return userPlugins.uninstall(id, (disable) =>
+    uninstallUserPluginRuntime(id, {
+      find: findUserManifest,
+      disable,
+      removeFiles: (target) => removePluginFiles(target, hostPaths()),
+      removeBackend: removeUserBackend,
+      removeHost: (target) => {
+        if (pluginHosts !== null) {
+          pluginHosts.remove(target);
+        }
+      },
+      forgetDiscovered: (target) => {
+        discoveredPlugins = discoveredPlugins.filter(
+          (plugin) => !(plugin.root === 'user' && plugin.manifest.id === target),
+        );
+      },
+      jobIds: jobPluginIds,
+      list: listPlugins,
+    }),
+  );
 }
 
 /**
@@ -850,7 +851,7 @@ ipcMain.handle('plugin:disable', (_event, request: unknown) =>
 );
 
 ipcMain.handle('plugin:uninstall', (_event, request: unknown) =>
-  asResult(() => uninstallUserPlugin(request)),
+  asResult(() => uninstallUserPluginRequest(request)),
 );
 
 ipcMain.handle('plugin:folder', () =>

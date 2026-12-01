@@ -477,6 +477,28 @@ export async function activate(ctx) {
   }
 });
 
+test('two concurrent disables share one disposal instead of racing it', async (t) => {
+  const handle = await start(t, ECHO, {}, { disposalTimeoutMs: 60_000 });
+
+  await handle.enable();
+
+  const first = handle.disable();
+  const second = handle.disable();
+
+  // One dispose event resolves both callers. If the second call overwrote the
+  // first resolver, `first` would wait out the 60 s timeout and this guard,
+  // which runs after every pending microtask, would win the race.
+  const outcome = await Promise.race([
+    Promise.all([first, second]).then(() => 'settled'),
+    new Promise((resolve) => {
+      setImmediate(() => resolve('pending'));
+    }),
+  ]);
+
+  assert.equal(outcome, 'settled');
+  assert.equal(handle.state, 'DISPOSED');
+});
+
 test('an activate that never settles times out and fails', async (t) => {
   const handle = await start(
     t,

@@ -325,12 +325,13 @@ export function App() {
   );
 
   /**
-   * An uninstall removes the environment and the job files; plugin storage is
-   * the plugin's own data and survives a reinstall, so the confirmation says so.
+   * An uninstall removes the package, the environment and the job files; plugin
+   * storage is the plugin's own data and survives a reinstall, so the
+   * confirmation says so.
    */
   const uninstall = (id: string) => {
     const confirmed = window.confirm(
-      `Uninstall ${id}? This deletes its plugin environment and job files. Plugin storage is kept.`,
+      `Uninstall ${id}? This deletes the plugin package, its environment, and its job files. Plugin storage is not deleted.`,
     );
 
     if (!confirmed) {
@@ -594,7 +595,7 @@ export function App() {
                 </button>
               )}
               {plugin.message === undefined ? null : <p>{plugin.message}</p>}
-              {plugin.builtin === true ? null : (
+              {plugin.uninstallable ? (
                 <>
                   {' '}
                   <button
@@ -606,7 +607,7 @@ export function App() {
                     Uninstall
                   </button>
                 </>
-              )}
+              ) : null}
               <p>{plugin.methods.join(', ') || 'no public methods'}</p>
             </li>
           ))}

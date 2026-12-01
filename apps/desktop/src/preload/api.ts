@@ -59,6 +59,12 @@ export interface PluginSummary {
   readonly dockViews: readonly PluginDockView[];
   /** True for a plugin that ships with the app; it cannot be uninstalled. */
   readonly builtin?: boolean;
+  /**
+   * True only for a discovered user plugin with a package on disk. A builtin
+   * row or a discovery failure is not uninstallable, so the UI never offers a
+   * button that cannot work.
+   */
+  readonly uninstallable: boolean;
   /** Present when the plugin failed before it could register. */
   readonly message?: string;
 }

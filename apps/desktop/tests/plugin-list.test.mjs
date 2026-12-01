@@ -88,6 +88,8 @@ test('no failures means the hosts with global view ids', () => {
   assert.deepEqual(list, [
     {
       ...media,
+      builtin: false,
+      uninstallable: false,
       stageViews: [
         {
           id: 'felyrics.media/player',
@@ -130,4 +132,54 @@ test('a failure row declares no views', () => {
 
   assert.deepEqual(list[0].stageViews, []);
   assert.deepEqual(list[0].dockViews, []);
+});
+
+const builtin = {
+  id: 'builtin.one',
+  state: 'ACTIVE',
+  methods: [],
+  stageViews: [],
+  dockViews: [],
+};
+
+test('only a discovered user plugin is uninstallable', () => {
+  const list = mergePluginList([media, builtin], [], {
+    user: new Set(['felyrics.media']),
+    builtin: new Set(['builtin.one']),
+  });
+
+  assert.deepEqual(
+    list.map((plugin) => [plugin.id, plugin.builtin, plugin.uninstallable]),
+    [
+      ['felyrics.media', false, true],
+      ['builtin.one', true, false],
+    ],
+  );
+});
+
+test('a builtin id that is also discovered stays uninstallable: false', () => {
+  const list = mergePluginList([builtin], [], {
+    user: new Set(['builtin.one']),
+    builtin: new Set(['builtin.one']),
+  });
+
+  assert.equal(list[0].uninstallable, false);
+});
+
+test('a discovery failure is never uninstallable', () => {
+  const list = mergePluginList(
+    [],
+    [
+      {
+        directory: 'C:/plugins/someone.broken',
+        root: 'user',
+        code: 'core/manifest-invalid',
+        message: 'broken',
+      },
+    ],
+    { user: new Set(['someone.broken']) },
+  );
+
+  assert.equal(list[0].builtin, false);
+  assert.equal(list[0].uninstallable, false);
 });
