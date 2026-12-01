@@ -1,4 +1,4 @@
-import type { PluginManifest, StageView } from './manifest.js';
+import type { DockView, PluginManifest, StageView } from './manifest.js';
 import type { PluginHostServices, PluginParams } from './plugin.js';
 import { BackendError, exceedsPayload } from './protocol.js';
 import {
@@ -714,6 +714,8 @@ export interface PluginSummary {
   readonly methods: readonly string[];
   /** Manifest stage views with their short ids; the desktop prefixes them. */
   readonly stageViews: readonly StageView[];
+  /** Manifest dock views with their short ids; the desktop prefixes them. */
+  readonly dockViews: readonly DockView[];
 }
 
 /** All plugins of one host run, looked up by id or by public method name. */
@@ -785,6 +787,7 @@ export class PluginHosts {
       state: handle.state,
       methods: handle.publicMethods,
       stageViews: handle.manifest.stageViews,
+      dockViews: handle.manifest.dockViews,
     }));
   }
 

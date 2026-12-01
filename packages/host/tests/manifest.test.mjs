@@ -57,9 +57,23 @@ const STAGE_VIEW = {
   entry: 'ui/player.html',
 };
 
+const DOCK_VIEW = {
+  id: 'inspector',
+  title: 'Media inspector',
+  entry: 'ui/inspector.html',
+  defaultLocation: 'right',
+};
+
 function stagePackage(views) {
   const pkg = copy(BASE);
   pkg.felyrics.contributes.stageViews = views;
+
+  return pkg;
+}
+
+function dockPackage(views) {
+  const pkg = copy(BASE);
+  pkg.felyrics.contributes.dockViews = views;
 
   return pkg;
 }
@@ -91,6 +105,7 @@ test('a scoped name derives the id and every declared field', async () => {
   assert.deepEqual(manifest.methods, ['probe']);
   assert.deepEqual(manifest.internal, ['probe']);
   assert.deepEqual(manifest.stageViews, []);
+  assert.deepEqual(manifest.dockViews, []);
   assert.equal(manifest.name, '@felyrics/echo');
 });
 
@@ -389,13 +404,127 @@ test('stageViews must be an array of view objects', async () => {
   ]);
 });
 
-test('dockViews and bgViews are still refused', async () => {
-  for (const key of ['dockViews', 'bgViews']) {
-    const pkg = copy(BASE);
-    pkg.felyrics.contributes[key] = [];
+test('dock views are carried on the manifest', async () => {
+  const manifest = await loadManifest(await fixture(dockPackage([DOCK_VIEW])));
 
-    await expectIssuePaths(pkg, [`felyrics.contributes.${key}`]);
+  assert.deepEqual(manifest.dockViews, [DOCK_VIEW]);
+});
+
+test('every dock location is accepted', async () => {
+  for (const defaultLocation of ['left', 'right', 'bottom']) {
+    const manifest = await loadManifest(
+      await fixture(dockPackage([{ ...DOCK_VIEW, defaultLocation }])),
+    );
+
+    assert.equal(manifest.dockViews[0].defaultLocation, defaultLocation);
   }
+});
+
+test('a dock view id is required and lowercase kebab', async () => {
+  const missing = { ...DOCK_VIEW };
+  delete missing.id;
+
+  for (const view of [
+    missing,
+    { ...DOCK_VIEW, id: 'Inspector' },
+    { ...DOCK_VIEW, id: '' },
+  ]) {
+    await expectIssuePaths(dockPackage([view]), [
+      'felyrics.contributes.dockViews[0].id',
+    ]);
+  }
+});
+
+test('a dock view title is required and non-empty', async () => {
+  const missing = { ...DOCK_VIEW };
+  delete missing.title;
+
+  for (const view of [missing, { ...DOCK_VIEW, title: '' }]) {
+    await expectIssuePaths(dockPackage([view]), [
+      'felyrics.contributes.dockViews[0].title',
+    ]);
+  }
+});
+
+test('a dock view entry is required and inside the package', async () => {
+  const entries = [
+    undefined,
+    '',
+    '/ui/inspector.html',
+    '../inspector.html',
+    'ui/../inspector.html',
+  ];
+
+  for (const entry of entries) {
+    const view = { ...DOCK_VIEW };
+
+    if (entry === undefined) {
+      delete view.entry;
+    } else {
+      view.entry = entry;
+    }
+
+    await expectIssuePaths(dockPackage([view]), [
+      'felyrics.contributes.dockViews[0].entry',
+    ]);
+  }
+});
+
+test('a dock view defaultLocation is required and known', async () => {
+  const missing = { ...DOCK_VIEW };
+  delete missing.defaultLocation;
+
+  for (const view of [
+    missing,
+    { ...DOCK_VIEW, defaultLocation: '' },
+    { ...DOCK_VIEW, defaultLocation: 'top' },
+    { ...DOCK_VIEW, defaultLocation: 1 },
+  ]) {
+    await expectIssuePaths(dockPackage([view]), [
+      'felyrics.contributes.dockViews[0].defaultLocation',
+    ]);
+  }
+});
+
+test('dock view ids are unique within the plugin', async () => {
+  await expectIssuePaths(
+    dockPackage([DOCK_VIEW, { ...DOCK_VIEW, title: 'Again' }]),
+    ['felyrics.contributes.dockViews[1].id'],
+  );
+});
+
+test('stage and dock views share one id space', async () => {
+  const pkg = dockPackage([{ ...DOCK_VIEW, id: 'player' }]);
+  pkg.felyrics.contributes.stageViews = [STAGE_VIEW];
+
+  await expectIssuePaths(pkg, ['felyrics.contributes.dockViews[0].id']);
+});
+
+test('a stage view still refuses defaultLocation', async () => {
+  await expectIssuePaths(
+    stagePackage([{ ...STAGE_VIEW, defaultLocation: 'left' }]),
+    ['felyrics.contributes.stageViews[0].defaultLocation'],
+  );
+});
+
+test('unknown keys inside a dock view are refused', async () => {
+  await expectIssuePaths(dockPackage([{ ...DOCK_VIEW, widget: true }]), [
+    'felyrics.contributes.dockViews[0].widget',
+  ]);
+});
+
+test('dockViews must be an array of view objects', async () => {
+  await expectIssuePaths(dockPackage({}), ['felyrics.contributes.dockViews']);
+  await expectIssuePaths(dockPackage([true]), [
+    'felyrics.contributes.dockViews[0]',
+  ]);
+});
+
+test('bgViews are still refused', async () => {
+  const pkg = copy(BASE);
+  pkg.felyrics.contributes.bgViews = [];
+
+  await expectIssuePaths(pkg, ['felyrics.contributes.bgViews']);
 });
 
 test('a broken package.json is manifest-invalid', async () => {

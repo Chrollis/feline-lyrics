@@ -17,11 +17,13 @@ import re
 import sys
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from .errors import ServiceError
 
 SUPPORTED_API = 1
+
+DockLocation = Literal["left", "right", "bottom"]
 
 _SHORT = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*\Z")
 # The id is also a directory name, and Windows reserves these device names in
@@ -38,9 +40,11 @@ _ENGINE = re.compile(r"(>=|<=|==|>|<)(\d+)\.(\d+)\Z")
 _FELYRICS_KEYS = frozenset({"api", "backend", "engines", "contributes"})
 _BACKEND_KEYS = frozenset({"python", "exec"})
 _CONTRIBUTES_KEYS = frozenset(
-    {"methods", "internal", "errors", "jobs", "stageViews"}
+    {"methods", "internal", "errors", "jobs", "stageViews", "dockViews"}
 )
 _STAGE_VIEW_KEYS = frozenset({"id", "title", "entry"})
+_DOCK_VIEW_KEYS = frozenset({"id", "title", "entry", "defaultLocation"})
+_DOCK_LOCATIONS: tuple[DockLocation, ...] = ("left", "right", "bottom")
 
 Issue = dict[str, str]
 
@@ -79,6 +83,16 @@ class StageView:
 
 
 @dataclass(frozen=True, slots=True)
+class DockView:
+    """One dock view; `entry` stays package-relative, `id` is the short name."""
+
+    id: str
+    title: str
+    entry: str
+    default_location: DockLocation
+
+
+@dataclass(frozen=True, slots=True)
 class PluginManifest:
     """Everything the host needs from package.json, already validated."""
 
@@ -92,6 +106,7 @@ class PluginManifest:
     errors: tuple[str, ...]
     jobs: tuple[str, ...]
     stage_views: tuple[StageView, ...]
+    dock_views: tuple[DockView, ...]
 
 
 def load_manifest(directory: Path) -> PluginManifest:
@@ -193,6 +208,7 @@ def load_manifest(directory: Path) -> PluginManifest:
     errors: tuple[str, ...] = ()
     jobs: tuple[str, ...] = ()
     stage_views: tuple[StageView, ...] = ()
+    dock_views: tuple[DockView, ...] = ()
 
     if not isinstance(contributes, dict):
         _issue(
@@ -235,6 +251,7 @@ def load_manifest(directory: Path) -> PluginManifest:
             required=False,
         )
         stage_views = _stage_views(contributes, issues)
+        dock_views = _dock_views(contributes, stage_views, issues)
 
     if issues:
         raise _invalid(issues)
@@ -292,6 +309,7 @@ def load_manifest(directory: Path) -> PluginManifest:
         errors=errors,
         jobs=jobs,
         stage_views=stage_views,
+        dock_views=dock_views,
     )
 
 
@@ -509,6 +527,70 @@ def _stage_views(
 
         if view_id is not None and title is not None and entry is not None:
             views.append(StageView(view_id, title, entry))
+
+    return tuple(views)
+
+
+def _dock_views(
+    container: dict[str, Any],
+    stage_views: tuple[StageView, ...],
+    issues: list[Issue],
+) -> tuple[DockView, ...]:
+    path = "felyrics.contributes.dockViews"
+
+    if "dockViews" not in container:
+        return ()
+
+    value = container["dockViews"]
+
+    if not isinstance(value, list):
+        _issue(issues, path, "must be an array of views")
+        return ()
+
+    views: list[DockView] = []
+    ids = {view.id for view in stage_views}
+
+    for index, item in enumerate(value):
+        at = f"{path}[{index}]"
+
+        if not isinstance(item, dict):
+            _issue(issues, at, "must be an object")
+            continue
+
+        _refuse_unknown(item, _DOCK_VIEW_KEYS, at, issues)
+
+        view_id: str | None = item.get("id")
+
+        if not is_short_name(view_id):
+            _issue(issues, f"{at}.id", "must be lowercase kebab")
+            view_id = None
+        elif view_id in ids:
+            _issue(issues, f"{at}.id", f"{view_id!r} is listed twice")
+            view_id = None
+        else:
+            ids.add(view_id)
+
+        title = _text(item.get("title"), f"{at}.title", issues)
+        entry = _relative(item.get("entry"), f"{at}.entry", issues)
+        default_location = item.get("defaultLocation")
+        location: DockLocation | None = None
+
+        if default_location not in _DOCK_LOCATIONS:
+            _issue(
+                issues,
+                f"{at}.defaultLocation",
+                f"must be one of {', '.join(_DOCK_LOCATIONS)}",
+            )
+        else:
+            location = default_location
+
+        if (
+            view_id is not None
+            and title is not None
+            and entry is not None
+            and location is not None
+        ):
+            views.append(DockView(view_id, title, entry, location))
 
     return tuple(views)
 

@@ -109,3 +109,130 @@
   border: 1px dashed var(--stage-border);
   color: var(--stage-muted);
 }
+
+/* The workbench: a center column holds the stage and the bottom dock, with one
+   side dock on each side. A dock with no available views is not rendered, so an
+   empty region takes no room. */
+.workbench {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+  margin: 0 0 24px;
+}
+
+.workbench-center {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.workbench-center > .stage {
+  margin: 0;
+}
+
+.dock {
+  --dock-border: #c9ccd4;
+  --dock-surface: #ffffff;
+  --dock-sunken: #f2f3f6;
+  --dock-muted: #5b6270;
+  --dock-text: #20242c;
+  --dock-error: #a4262c;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  color: var(--dock-text);
+}
+
+.dock-left,
+.dock-right {
+  flex: 0 1 200px;
+  min-width: 140px;
+}
+
+.dock-bottom {
+  flex: 0 0 auto;
+}
+
+.dock-bar {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  border-bottom: 1px solid var(--dock-border);
+}
+
+.dock-tabs {
+  display: flex;
+  gap: 4px;
+  overflow-x: auto;
+}
+
+.dock-tab {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--dock-border);
+  border-bottom: none;
+  border-radius: 6px 6px 0 0;
+  background: var(--dock-sunken);
+}
+
+.dock-tab-active {
+  background: var(--dock-surface);
+}
+
+.dock-tab button {
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  padding: 4px 8px;
+  cursor: pointer;
+}
+
+.dock-tab-close {
+  padding: 4px 6px;
+  color: var(--dock-muted);
+}
+
+.dock-tab-close:hover {
+  color: var(--dock-error);
+}
+
+.dock-open {
+  margin-bottom: 3px;
+  padding: 3px 5px;
+  font: inherit;
+}
+
+.dock-body {
+  border: 1px solid var(--dock-border);
+  background: var(--dock-surface);
+}
+
+.dock-pane {
+  position: relative;
+}
+
+.dock-pane[hidden] {
+  display: none;
+}
+
+.dock-pane iframe {
+  display: block;
+  width: 100%;
+  height: 220px;
+  border: 0;
+  background: var(--dock-surface);
+}
+
+.dock-bottom .dock-pane iframe {
+  height: 200px;
+}
+
+.dock-empty {
+  margin: 0;
+  padding: 16px;
+  border: 1px dashed var(--dock-border);
+  color: var(--dock-muted);
+}

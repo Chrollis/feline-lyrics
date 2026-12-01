@@ -34,6 +34,17 @@ export interface PluginStageView {
 }
 
 /**
+ * One dock view a plugin declares. `id` is already `<plugin id>/<short>`, like a
+ * public method name; `entry` stays package-relative.
+ */
+export interface PluginDockView {
+  readonly id: string;
+  readonly title: string;
+  readonly entry: string;
+  readonly defaultLocation: 'left' | 'right' | 'bottom';
+}
+
+/**
  * One plugin as the host reports it. `state` is the lifecycle state
  * (`PENDING`/`LOADING`/`ACTIVE`/`FAILED`/`UNLOADING`/`DISPOSED`); `methods` are
  * public names, `<id>/<short>`, so the renderer never assembles one.
@@ -44,6 +55,8 @@ export interface PluginSummary {
   readonly methods: readonly string[];
   /** Stage views this plugin contributes; empty when it declares none. */
   readonly stageViews: readonly PluginStageView[];
+  /** Dock views this plugin contributes; empty when it declares none. */
+  readonly dockViews: readonly PluginDockView[];
   /** True for a plugin that ships with the app; it cannot be uninstalled. */
   readonly builtin?: boolean;
   /** Present when the plugin failed before it could register. */
