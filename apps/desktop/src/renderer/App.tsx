@@ -12,6 +12,7 @@ import {
 import { createViewBridge, type ViewBridge } from './view-bridge.js';
 import type { ViewActionPlan, ViewNavigationRequest } from './view-actions.js';
 import {
+  activateShellView,
   applyListRefresh,
   applyViewAction,
   emptyShellState,
@@ -329,9 +330,25 @@ export function App() {
   ) => {
     const view = findShellView(shellRef.current, id);
 
-    if (view !== null) {
-      runAction(view.pluginId, { capability, view: view.shortId });
+    if (view === null) {
+      setNotice('The view is no longer available.');
+      return;
     }
+
+    const plan = runAction(view.pluginId, {
+      capability,
+      view: view.shortId,
+    });
+
+    setNotice(plan.ok ? '' : `${plan.code}: ${plan.message}`);
+  };
+
+  /**
+   * A tab click activates an open view; it must not apply the protocol
+   * `view.focus` rules, or a failed view's error placeholder becomes unreachable.
+   */
+  const activateTab = (id: string) => {
+    commit(activateShellView(shellRef.current, id));
   };
 
   const openStageView = (id: string) => {
@@ -342,9 +359,7 @@ export function App() {
     runView(id, 'view.close');
   };
 
-  const showStageView = (id: string) => {
-    runView(id, 'view.focus');
-  };
+  const showStageView = activateTab;
 
   const openDock = (view: DockView) => {
     runView(view.id, 'view.open');
@@ -354,9 +369,7 @@ export function App() {
     runView(id, 'view.close');
   };
 
-  const showDock = (id: string) => {
-    runView(id, 'view.focus');
-  };
+  const showDock = activateTab;
 
   const call = () => {
     let parsed: Record<string, unknown>;

@@ -93,6 +93,39 @@ export function markViewFailed(state: ShellState, id: string): ShellState {
   return { ...state, failedViews: [...state.failedViews, id] };
 }
 
+/**
+ * Activate an already open tab from the host UI.
+ *
+ * A tab click is not a protocol `view.focus`: it only needs the view to be in
+ * its open list. A failed view stays open with its error placeholder, so
+ * switching away and back shows the placeholder again, and this transition
+ * neither clears the failure nor bumps the remount generation. Unknown or
+ * closed ids are a no-op.
+ */
+export function activateShellView(state: ShellState, id: string): ShellState {
+  if (state.stage.open.includes(id)) {
+    if (state.stage.activeId === id) {
+      return state;
+    }
+
+    return { ...state, stage: { open: state.stage.open, activeId: id } };
+  }
+
+  for (const location of docks.DOCK_LOCATIONS) {
+    const current = state.docks[location];
+
+    if (!current.open.includes(id)) {
+      continue;
+    }
+
+    return current.activeId === id
+      ? state
+      : { ...state, docks: docks.showDockView(state.docks, location, id) };
+  }
+
+  return state;
+}
+
 /** The plugin and short id a global view id belongs to, if any. */
 export function findShellView(
   state: ShellState,
