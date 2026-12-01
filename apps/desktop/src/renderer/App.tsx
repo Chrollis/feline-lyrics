@@ -370,77 +370,97 @@ export function App() {
             }}
           />
         )}
-        <section className="stage" aria-label="Stage">
-          <div className="stage-bar">
-            <div className="stage-tabs" role="tablist" aria-label="Stage views">
-              {openViews.map((view) => (
-                <div
-                  key={view.id}
-                  className={
-                    view.id === activeId
-                      ? 'stage-tab stage-tab-active'
-                      : 'stage-tab'
-                  }
+        <div className="workbench-center">
+          <section className="stage" aria-label="Stage">
+            <div className="stage-bar">
+              <div
+                className="stage-tabs"
+                role="tablist"
+                aria-label="Stage views"
+              >
+                {openViews.map((view) => (
+                  <div
+                    key={view.id}
+                    className={
+                      view.id === activeId
+                        ? 'stage-tab stage-tab-active'
+                        : 'stage-tab'
+                    }
+                  >
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={view.id === activeId}
+                      onClick={() => {
+                        showStageView(view.id);
+                      }}
+                    >
+                      {view.title}
+                    </button>
+                    <button
+                      type="button"
+                      className="stage-tab-close"
+                      aria-label={`Close ${view.title}`}
+                      onClick={() => {
+                        closeStageView(view.id);
+                      }}
+                    >
+                      x
+                    </button>
+                  </div>
+                ))}
+              </div>
+              {unopenedViews.length === 0 ? null : (
+                <select
+                  aria-label="Open stage view"
+                  className="stage-open"
+                  value=""
+                  onChange={(event) => {
+                    const id = event.target.value;
+
+                    if (id !== '') {
+                      openStageView(id);
+                    }
+                  }}
                 >
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={view.id === activeId}
-                    onClick={() => {
-                      showStageView(view.id);
-                    }}
-                  >
-                    {view.title}
-                  </button>
-                  <button
-                    type="button"
-                    className="stage-tab-close"
-                    aria-label={`Close ${view.title}`}
-                    onClick={() => {
-                      closeStageView(view.id);
-                    }}
-                  >
-                    x
-                  </button>
-                </div>
+                  <option value="">Open view...</option>
+                  {unopenedViews.map((view) => (
+                    <option key={view.id} value={view.id}>
+                      {view.title}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </div>
+            {openViews.length === 0 ? (
+              <p className="stage-empty">No stage views open.</p>
+            ) : null}
+            <div className="stage-body">
+              {openViews.map((view) => (
+                <ViewPane
+                  key={view.id}
+                  view={view}
+                  active={view.id === activeId}
+                  paneClass="stage-pane"
+                />
               ))}
             </div>
-            {unopenedViews.length === 0 ? null : (
-              <select
-                aria-label="Open stage view"
-                className="stage-open"
-                value=""
-                onChange={(event) => {
-                  const id = event.target.value;
-
-                  if (id !== '') {
-                    openStageView(id);
-                  }
-                }}
-              >
-                <option value="">Open view...</option>
-                {unopenedViews.map((view) => (
-                  <option key={view.id} value={view.id}>
-                    {view.title}
-                  </option>
-                ))}
-              </select>
-            )}
-          </div>
-          {openViews.length === 0 ? (
-            <p className="stage-empty">No stage views open.</p>
-          ) : null}
-          <div className="stage-body">
-            {openViews.map((view) => (
-              <ViewPane
-                key={view.id}
-                view={view}
-                active={view.id === activeId}
-                paneClass="stage-pane"
-              />
-            ))}
-          </div>
-        </section>
+          </section>
+          {dockByLocation.bottom.length === 0 ? null : (
+            <DockPanel
+              location="bottom"
+              views={dockByLocation.bottom}
+              state={docks.bottom}
+              onOpen={openDock}
+              onClose={(id) => {
+                closeDock('bottom', id);
+              }}
+              onShow={(id) => {
+                showDock('bottom', id);
+              }}
+            />
+          )}
+        </div>
         {dockByLocation.right.length === 0 ? null : (
           <DockPanel
             location="right"
@@ -452,20 +472,6 @@ export function App() {
             }}
             onShow={(id) => {
               showDock('right', id);
-            }}
-          />
-        )}
-        {dockByLocation.bottom.length === 0 ? null : (
-          <DockPanel
-            location="bottom"
-            views={dockByLocation.bottom}
-            state={docks.bottom}
-            onOpen={openDock}
-            onClose={(id) => {
-              closeDock('bottom', id);
-            }}
-            onShow={(id) => {
-              showDock('bottom', id);
             }}
           />
         )}

@@ -110,18 +110,25 @@
   color: var(--stage-muted);
 }
 
-/* The workbench: two side docks and a bottom dock around the stage. A dock
-   with no available views is not rendered, so an empty region takes no room. */
+/* The workbench: a center column holds the stage and the bottom dock, with one
+   side dock on each side. A dock with no available views is not rendered, so an
+   empty region takes no room. */
 .workbench {
   display: flex;
-  flex-wrap: wrap;
-  align-items: flex-start;
+  align-items: stretch;
   gap: 8px;
   margin: 0 0 24px;
 }
 
-.workbench > .stage {
-  flex: 1 1 480px;
+.workbench-center {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.workbench-center > .stage {
   margin: 0;
 }
 
@@ -133,15 +140,19 @@
   --dock-text: #20242c;
   --dock-error: #a4262c;
   display: flex;
-  flex: 0 1 220px;
   flex-direction: column;
-  min-width: 180px;
   gap: 6px;
   color: var(--dock-text);
 }
 
+.dock-left,
+.dock-right {
+  flex: 0 1 200px;
+  min-width: 140px;
+}
+
 .dock-bottom {
-  flex: 1 1 100%;
+  flex: 0 0 auto;
 }
 
 .dock-bar {
