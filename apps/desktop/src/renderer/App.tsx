@@ -8,8 +8,20 @@ import {
   nextActive,
   openView,
   reconcileOpenViews,
-  type StageView,
 } from './stage.js';
+import {
+  availableDockViews,
+  closeDockView,
+  emptyDockStates,
+  openDockView,
+  reconcileDockStates,
+  showDockView,
+  viewsByLocation,
+  type DockLocation,
+  type DockState,
+  type DockStates,
+  type DockView,
+} from './dock.js';
 import { createViewBridge, type ViewBridge } from './view-bridge.js';
 
 declare global {
@@ -23,16 +35,27 @@ interface StageState {
   readonly activeId: string | null;
 }
 
+/** The fields the iframe pane needs; stage and dock views both provide them. */
+interface ShellView {
+  readonly id: string;
+  readonly pluginId: string;
+  readonly title: string;
+  readonly entry: string;
+  readonly methods: readonly string[];
+}
+
 function messageOf<T>(result: IpcResult<T>): string {
   return result.ok ? '' : `${result.code}: ${result.message}`;
 }
 
-function StageFrame({
+function ViewPane({
   view,
   active,
+  paneClass,
 }: {
-  readonly view: StageView;
+  readonly view: ShellView;
   readonly active: boolean;
+  readonly paneClass: string;
 }) {
   const frameRef = useRef<HTMLIFrameElement>(null);
   const bridgeRef = useRef<ViewBridge | null>(null);
@@ -91,7 +114,7 @@ function StageFrame({
   const failed = status === 'error';
 
   return (
-    <div className="stage-pane" hidden={!active}>
+    <div className={paneClass} hidden={!active}>
       {failed ? null : (
         <iframe
           ref={frameRef}
@@ -115,12 +138,125 @@ function StageFrame({
   );
 }
 
+const DOCK_LABELS: Readonly<Record<DockLocation, string>> = {
+  left: 'Left',
+  right: 'Right',
+  bottom: 'Bottom',
+};
+
+/** One dock region: its tabs, its open-view menu, and its single active pane. */
+function DockPanel({
+  location,
+  views,
+  state,
+  onOpen,
+  onClose,
+  onShow,
+}: {
+  readonly location: DockLocation;
+  readonly views: readonly DockView[];
+  readonly state: DockState;
+  readonly onOpen: (view: DockView) => void;
+  readonly onClose: (id: string) => void;
+  readonly onShow: (id: string) => void;
+}) {
+  const label = DOCK_LABELS[location];
+  const byId = new Map(views.map((view) => [view.id, view]));
+  const openViews = state.open.flatMap((id) => {
+    const view = byId.get(id);
+
+    return view === undefined ? [] : [view];
+  });
+  const unopenedViews = views.filter((view) => !state.open.includes(view.id));
+  const activeId = state.activeId ?? openViews[0]?.id ?? null;
+
+  return (
+    <section className={`dock dock-${location}`} aria-label={`${label} dock`}>
+      <div className="dock-bar">
+        <div
+          className="dock-tabs"
+          role="tablist"
+          aria-label={`${label} dock views`}
+        >
+          {openViews.map((view) => (
+            <div
+              key={view.id}
+              className={
+                view.id === activeId ? 'dock-tab dock-tab-active' : 'dock-tab'
+              }
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={view.id === activeId}
+                onClick={() => {
+                  onShow(view.id);
+                }}
+              >
+                {view.title}
+              </button>
+              <button
+                type="button"
+                className="dock-tab-close"
+                aria-label={`Close ${view.title}`}
+                onClick={() => {
+                  onClose(view.id);
+                }}
+              >
+                x
+              </button>
+            </div>
+          ))}
+        </div>
+        {unopenedViews.length === 0 ? null : (
+          <select
+            aria-label={`Open ${label.toLowerCase()} dock view`}
+            className="dock-open"
+            value=""
+            onChange={(event) => {
+              const view = views.find(
+                (candidate) => candidate.id === event.target.value,
+              );
+
+              if (view !== undefined) {
+                onOpen(view);
+              }
+            }}
+          >
+            <option value="">Open view...</option>
+            {unopenedViews.map((view) => (
+              <option key={view.id} value={view.id}>
+                {view.title}
+              </option>
+            ))}
+          </select>
+        )}
+      </div>
+      {openViews.length === 0 ? (
+        <p className="dock-empty">No {label.toLowerCase()} dock views open.</p>
+      ) : (
+        <div className="dock-body">
+          {openViews.map((view) => (
+            <ViewPane
+              key={view.id}
+              view={view}
+              active={view.id === activeId}
+              paneClass="dock-pane"
+            />
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}
+
 export function App() {
   const [plugins, setPlugins] = useState<readonly PluginSummary[]>([]);
   const [stage, setStage] = useState<StageState>({
     open: [],
     activeId: null,
   });
+  const [docks, setDocks] = useState<DockStates>(emptyDockStates);
   const [notice, setNotice] = useState('');
   const [method, setMethod] = useState('');
   const [params, setParams] = useState('{}');
@@ -129,6 +265,7 @@ export function App() {
   const showList = (result: IpcResult<readonly PluginSummary[]>) => {
     if (result.ok) {
       const views = availableStageViews(result.value);
+      const dockViews = availableDockViews(result.value);
 
       setPlugins(result.value);
       setStage((previous) => {
@@ -136,6 +273,7 @@ export function App() {
 
         return { open, activeId: activateView(open, previous.activeId) };
       });
+      setDocks((previous) => reconcileDockStates(previous, dockViews));
       setNotice('');
     } else {
       setNotice(messageOf(result));
@@ -169,6 +307,18 @@ export function App() {
     }));
   };
 
+  const openDock = (view: DockView) => {
+    setDocks((previous) => openDockView(previous, view));
+  };
+
+  const closeDock = (location: DockLocation, id: string) => {
+    setDocks((previous) => closeDockView(previous, location, id));
+  };
+
+  const showDock = (location: DockLocation, id: string) => {
+    setDocks((previous) => showDockView(previous, location, id));
+  };
+
   const call = () => {
     let parsed: Record<string, unknown>;
 
@@ -199,80 +349,127 @@ export function App() {
   });
   const unopenedViews = views.filter((view) => !stage.open.includes(view.id));
   const activeId = stage.activeId ?? openViews[0]?.id ?? null;
+  const dockViews = availableDockViews(plugins);
+  const dockByLocation = viewsByLocation(dockViews);
 
   return (
     <main>
       <h1>Felyrics</h1>
-      <section className="stage" aria-label="Stage">
-        <div className="stage-bar">
-          <div className="stage-tabs" role="tablist" aria-label="Stage views">
-            {openViews.map((view) => (
-              <div
-                key={view.id}
-                className={
-                  view.id === activeId
-                    ? 'stage-tab stage-tab-active'
-                    : 'stage-tab'
-                }
+      <div className="workbench">
+        {dockByLocation.left.length === 0 ? null : (
+          <DockPanel
+            location="left"
+            views={dockByLocation.left}
+            state={docks.left}
+            onOpen={openDock}
+            onClose={(id) => {
+              closeDock('left', id);
+            }}
+            onShow={(id) => {
+              showDock('left', id);
+            }}
+          />
+        )}
+        <section className="stage" aria-label="Stage">
+          <div className="stage-bar">
+            <div className="stage-tabs" role="tablist" aria-label="Stage views">
+              {openViews.map((view) => (
+                <div
+                  key={view.id}
+                  className={
+                    view.id === activeId
+                      ? 'stage-tab stage-tab-active'
+                      : 'stage-tab'
+                  }
+                >
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={view.id === activeId}
+                    onClick={() => {
+                      showStageView(view.id);
+                    }}
+                  >
+                    {view.title}
+                  </button>
+                  <button
+                    type="button"
+                    className="stage-tab-close"
+                    aria-label={`Close ${view.title}`}
+                    onClick={() => {
+                      closeStageView(view.id);
+                    }}
+                  >
+                    x
+                  </button>
+                </div>
+              ))}
+            </div>
+            {unopenedViews.length === 0 ? null : (
+              <select
+                aria-label="Open stage view"
+                className="stage-open"
+                value=""
+                onChange={(event) => {
+                  const id = event.target.value;
+
+                  if (id !== '') {
+                    openStageView(id);
+                  }
+                }}
               >
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={view.id === activeId}
-                  onClick={() => {
-                    showStageView(view.id);
-                  }}
-                >
-                  {view.title}
-                </button>
-                <button
-                  type="button"
-                  className="stage-tab-close"
-                  aria-label={`Close ${view.title}`}
-                  onClick={() => {
-                    closeStageView(view.id);
-                  }}
-                >
-                  x
-                </button>
-              </div>
+                <option value="">Open view...</option>
+                {unopenedViews.map((view) => (
+                  <option key={view.id} value={view.id}>
+                    {view.title}
+                  </option>
+                ))}
+              </select>
+            )}
+          </div>
+          {openViews.length === 0 ? (
+            <p className="stage-empty">No stage views open.</p>
+          ) : null}
+          <div className="stage-body">
+            {openViews.map((view) => (
+              <ViewPane
+                key={view.id}
+                view={view}
+                active={view.id === activeId}
+                paneClass="stage-pane"
+              />
             ))}
           </div>
-          {unopenedViews.length === 0 ? null : (
-            <select
-              aria-label="Open stage view"
-              className="stage-open"
-              value=""
-              onChange={(event) => {
-                const id = event.target.value;
-
-                if (id !== '') {
-                  openStageView(id);
-                }
-              }}
-            >
-              <option value="">Open view...</option>
-              {unopenedViews.map((view) => (
-                <option key={view.id} value={view.id}>
-                  {view.title}
-                </option>
-              ))}
-            </select>
-          )}
-        </div>
-        {openViews.length === 0 ? (
-          <p className="stage-empty">No stage views open.</p>
-        ) : null}
-        <div className="stage-body">
-          {openViews.map((view) => (
-            <StageFrame
-              key={view.id}
-              view={view}
-              active={view.id === activeId}
-            />
-          ))}
-        </div>
-      </section>
+        </section>
+        {dockByLocation.right.length === 0 ? null : (
+          <DockPanel
+            location="right"
+            views={dockByLocation.right}
+            state={docks.right}
+            onOpen={openDock}
+            onClose={(id) => {
+              closeDock('right', id);
+            }}
+            onShow={(id) => {
+              showDock('right', id);
+            }}
+          />
+        )}
+        {dockByLocation.bottom.length === 0 ? null : (
+          <DockPanel
+            location="bottom"
+            views={dockByLocation.bottom}
+            state={docks.bottom}
+            onOpen={openDock}
+            onClose={(id) => {
+              closeDock('bottom', id);
+            }}
+            onShow={(id) => {
+              showDock('bottom', id);
+            }}
+          />
+        )}
+      </div>
       <section>
         <h2>Plugins</h2>
         <p>

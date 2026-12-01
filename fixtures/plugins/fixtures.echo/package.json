@@ -7,16 +7,26 @@
   "main": "index.js",
   "felyrics": {
     "api": 1,
-    "backend": { "python": "fixtures_echo:serve" },
-    "engines": { "python": ">=3.12" },
+    "backend": {
+      "python": "fixtures_echo:serve"
+    },
+    "engines": {
+      "python": ">=3.12"
+    },
     "contributes": {
-      "methods": ["echo"],
-      "internal": ["echo"],
-      "stageViews": [
+      "methods": [
+        "echo",
+        "ping"
+      ],
+      "internal": [
+        "echo"
+      ],
+      "dockViews": [
         {
           "id": "console",
           "title": "Echo console",
-          "entry": "ui/console.html"
+          "entry": "ui/console.html",
+          "defaultLocation": "bottom"
         }
       ]
     }

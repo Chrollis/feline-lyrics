@@ -38,7 +38,7 @@ test('the repository fixture enables, lists, then disables in order', async () =
   const manifest = await loadManifest(FIXTURE);
 
   assert.equal(manifest.id, 'fixtures.echo');
-  assert.deepEqual(manifest.methods, ['echo']);
+  assert.deepEqual(manifest.methods, ['echo', 'ping']);
 
   const log = [];
   const controller = new UserPluginController(() => manifest, actions(log));
