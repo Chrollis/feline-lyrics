@@ -6,11 +6,13 @@ import {
   HELLO_TIMEOUT_MS,
   MAX_MESSAGE_BYTES,
   READY_TIMEOUT_MS,
+  VIEW_CAPABILITIES,
   createViewBridge,
   initEnvelope,
   isHello,
   isOwnPublicMethod,
   isReady,
+  parseNavigationRequest,
   parseViewRequest,
   pluginOrigin,
   requestId,
@@ -26,6 +28,11 @@ const METHODS = ['felyrics.media/probe', 'felyrics.media/video-probe'];
 test('each plugin id has one origin and the init names the call capability', () => {
   assert.equal(BRIDGE_VERSION, 1);
   assert.equal(pluginOrigin(PLUGIN_ID), 'plugin://felyrics.media');
+  assert.deepEqual(VIEW_CAPABILITIES, [
+    'view.open',
+    'view.focus',
+    'view.close',
+  ]);
   assert.deepEqual(initEnvelope(PLUGIN_ID, VIEW_ID, TOKEN), {
     v: 1,
     kind: 'init',
@@ -33,7 +40,7 @@ test('each plugin id has one origin and the init names the call capability', () 
     viewId: VIEW_ID,
     token: TOKEN,
     theme: { mode: 'light', tokens: {} },
-    capabilities: ['plugin.call'],
+    capabilities: ['plugin.call', 'view.open', 'view.focus', 'view.close'],
   });
 });
 
@@ -92,6 +99,157 @@ test('request ids and envelopes outside the contract are not answered', () => {
   assert.equal(parseViewRequest({ ...base, method: 4 }), null);
   assert.equal(parseViewRequest({ ...base, params: null }), null);
   assert.equal(parseViewRequest({ ...base, params: [] }), null);
+});
+
+test('a view request names one capability and one short view id', () => {
+  for (const capability of VIEW_CAPABILITIES) {
+    assert.deepEqual(
+      parseNavigationRequest({
+        v: 1,
+        kind: 'request',
+        id: 3,
+        capability,
+        params: { view: 'player' },
+      }),
+      { capability, view: 'player' },
+    );
+  }
+
+  const base = {
+    v: 1,
+    kind: 'request',
+    id: 3,
+    capability: 'view.open',
+    params: { view: 'player' },
+  };
+
+  assert.equal(parseNavigationRequest({ ...base, params: {} }), null);
+  assert.equal(parseNavigationRequest({ ...base, params: { view: '' } }), null);
+  assert.equal(parseNavigationRequest({ ...base, params: { view: 4 } }), null);
+  assert.equal(
+    parseNavigationRequest({ ...base, params: { view: 'player', extra: 1 } }),
+    null,
+  );
+  assert.equal(parseNavigationRequest({ ...base, params: null }), null);
+  assert.equal(parseNavigationRequest({ ...base, method: 'probe' }), null);
+  assert.equal(
+    parseNavigationRequest({ ...base, capability: 'view.other' }),
+    null,
+  );
+  assert.equal(parseNavigationRequest({ ...base, kind: 'event' }), null);
+  assert.equal(parseNavigationRequest({ ...base, v: 2 }), null);
+  assert.equal(parseNavigationRequest({ ...base, id: 0 }), null);
+});
+
+const PLAYER = {
+  id: VIEW_ID,
+  pluginId: PLUGIN_ID,
+  shortId: 'player',
+  title: 'Media player',
+  entry: 'ui/player.html',
+  location: 'stage',
+  methods: METHODS,
+};
+
+test('a view navigation is resolved by the shell and answered', async (t) => {
+  const { bridge, port, replies, navigations } = await settledBridge(() => ({
+    ok: true,
+    action: 'open',
+    view: PLAYER,
+    result: { viewId: VIEW_ID },
+  }));
+
+  t.after(() => {
+    bridge.close();
+    port.close();
+  });
+
+  port.postMessage({
+    v: 1,
+    kind: 'request',
+    id: 6,
+    capability: 'view.open',
+    params: { view: 'player' },
+  });
+  await waitFor(() => replies.length === 1, 'view response');
+
+  assert.deepEqual(navigations, [{ capability: 'view.open', view: 'player' }]);
+  assert.deepEqual(replies[0], {
+    v: 1,
+    kind: 'response',
+    id: 6,
+    ok: true,
+    result: { viewId: VIEW_ID },
+  });
+});
+
+test('a shell rejection keeps the protocol code and its reason', async (t) => {
+  const { bridge, port, replies } = await settledBridge(() => ({
+    ok: false,
+    code: 'protocol/bad-request',
+    message: 'The plugin has no visible view named other.',
+    data: { reason: 'unknown-view' },
+  }));
+
+  t.after(() => {
+    bridge.close();
+    port.close();
+  });
+
+  port.postMessage({
+    v: 1,
+    kind: 'request',
+    id: 7,
+    capability: 'view.focus',
+    params: { view: 'other' },
+  });
+  await waitFor(() => replies.length === 1, 'view error response');
+
+  assert.equal(replies[0].ok, false);
+  assert.equal(replies[0].error.code, 'protocol/bad-request');
+  assert.deepEqual(replies[0].error.data, { reason: 'unknown-view' });
+});
+
+test('a self close answers before the bridge tears the frame down', async (t) => {
+  const { bridge, port, replies } = await settledBridge(() => ({
+    ok: true,
+    action: 'close',
+    view: PLAYER,
+    result: {},
+  }));
+
+  t.after(() => {
+    bridge.close();
+    port.close();
+  });
+
+  port.postMessage({
+    v: 1,
+    kind: 'request',
+    id: 8,
+    capability: 'view.close',
+    params: { view: 'player' },
+  });
+  await waitFor(() => replies.length === 1, 'close response');
+
+  assert.deepEqual(replies[0], {
+    v: 1,
+    kind: 'response',
+    id: 8,
+    ok: true,
+    result: {},
+  });
+
+  port.postMessage({
+    v: 1,
+    kind: 'request',
+    id: 9,
+    capability: 'view.open',
+    params: { view: 'player' },
+  });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+
+  assert.equal(replies.length, 1);
 });
 
 test('a view may call only a public method of its own plugin', () => {
@@ -238,12 +396,20 @@ function fakeIframe() {
   };
 }
 
-function makeBridge() {
+function makeBridge(
+  navigate = () => ({
+    ok: false,
+    code: 'protocol/bad-request',
+    message: 'The request envelope is invalid.',
+    data: { reason: 'unknown-view' },
+  }),
+) {
   const environment = fakeEnvironment();
   const frame = fakeIframe();
   const errors = [];
   const ready = [];
   const calls = [];
+  const navigations = [];
   const bridge = createViewBridge({
     iframe: frame.iframe,
     pluginId: PLUGIN_ID,
@@ -253,12 +419,16 @@ function makeBridge() {
       calls.push(request);
       return { ok: true, value: { pong: true } };
     },
+    navigate: (request) => {
+      navigations.push(request);
+      return navigate(request);
+    },
     onReady: () => ready.push(true),
     onError: (message) => errors.push(message),
     environment: environment.environment,
   });
 
-  return { bridge, environment, frame, errors, ready, calls };
+  return { bridge, environment, frame, errors, ready, calls, navigations };
 }
 
 function sayHello(environment, frame) {
@@ -283,8 +453,8 @@ async function waitFor(predicate, label) {
   assert.fail(`timed out waiting for ${label}`);
 }
 
-async function settledBridge() {
-  const setup = makeBridge();
+async function settledBridge(navigate) {
+  const setup = makeBridge(navigate);
   sayHello(setup.environment, setup.frame);
 
   const init = setup.frame.posted[0];
@@ -343,7 +513,7 @@ test('one hello gets the init envelope and one transferred port', (t) => {
     viewId: VIEW_ID,
     token: posted.data.token,
     theme: { mode: 'light', tokens: {} },
-    capabilities: ['plugin.call'],
+    capabilities: ['plugin.call', 'view.open', 'view.focus', 'view.close'],
   });
   t.after(() => posted.transfer[0].close());
 });

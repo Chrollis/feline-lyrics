@@ -8,11 +8,23 @@
  */
 
 import type { IpcResult } from '../preload/api.js';
+import type {
+  ViewActionPlan,
+  ViewCapability,
+  ViewNavigationRequest,
+} from './view-actions.js';
 
 export const BRIDGE_VERSION = 1;
 export const READY_TIMEOUT_MS = 5_000;
 export const HELLO_TIMEOUT_MS = 5_000;
 export const MAX_MESSAGE_BYTES = 1024 * 1024;
+
+/** The view navigation capabilities this host enables, in init order. */
+export const VIEW_CAPABILITIES = [
+  'view.open',
+  'view.focus',
+  'view.close',
+] as const;
 
 /** The init envelope the iframe gets, with the one port it may use. */
 export interface BridgeInit {
@@ -71,6 +83,8 @@ export interface ViewBridgeOptions {
   readonly call: (request: PluginCall) => Promise<IpcResult<unknown>>;
   readonly onReady: () => void;
   readonly onError: (message: string) => void;
+  /** Applies a `view.*` request to the shell and reports the outcome. */
+  readonly navigate: (request: ViewNavigationRequest) => ViewActionPlan;
   /** Test seam; production leaves it unset and uses the renderer window. */
   readonly environment?: ViewBridgeEnvironment;
 }
@@ -96,7 +110,7 @@ export function initEnvelope(
     viewId,
     token,
     theme: { mode: 'light', tokens: {} },
-    capabilities: ['plugin.call'],
+    capabilities: ['plugin.call', ...VIEW_CAPABILITIES],
   };
 }
 
@@ -158,6 +172,56 @@ export function parseViewRequest(data: unknown): ViewRequest | null {
   }
 
   return { id, capability, method, params };
+}
+
+function isViewCapability(value: unknown): value is ViewCapability {
+  return VIEW_CAPABILITIES.includes(value as ViewCapability);
+}
+
+/**
+ * The whole `view.*` envelope, or null when any field is wrong. A view request
+ * carries only `params.view`; the host resolves the short id.
+ */
+export function parseNavigationRequest(
+  data: unknown,
+): ViewNavigationRequest | null {
+  if (!isRecord(data) || data['v'] !== 1 || data['kind'] !== 'request') {
+    return null;
+  }
+
+  const id = data['id'];
+  const capability = data['capability'];
+  const params = data['params'];
+
+  if (typeof id !== 'number' || !Number.isSafeInteger(id) || id < 1) {
+    return null;
+  }
+
+  if (!isViewCapability(capability)) {
+    return null;
+  }
+
+  if ('method' in data) {
+    return null;
+  }
+
+  if (!isRecord(params)) {
+    return null;
+  }
+
+  const keys = Object.keys(params);
+
+  if (keys.length !== 1 || keys[0] !== 'view') {
+    return null;
+  }
+
+  const view = params['view'];
+
+  if (typeof view !== 'string' || view === '') {
+    return null;
+  }
+
+  return { capability, view };
 }
 
 /** Only `<plugin id>/<short>` names this plugin itself registered. */
@@ -270,8 +334,16 @@ export function createViewBridge(options: ViewBridgeOptions): ViewBridge {
     port.postMessage(envelope);
   }
 
-  function sendError(id: number, code: string, message: string): void {
-    send({ v: 1, kind: 'response', id, ok: false, error: { code, message } });
+  function sendError(
+    id: number,
+    code: string,
+    message: string,
+    data?: unknown,
+  ): void {
+    const error: BridgeError =
+      data === undefined ? { code, message } : { code, message, data };
+
+    send({ v: 1, kind: 'response', id, ok: false, error });
   }
 
   function close(): void {
@@ -356,6 +428,37 @@ export function createViewBridge(options: ViewBridgeOptions): ViewBridge {
         'protocol/oversize',
         'The request is larger than one mebibyte.',
       );
+      return;
+    }
+
+    const navigation = parseNavigationRequest(event.data);
+
+    if (navigation !== null) {
+      let plan: ViewActionPlan;
+
+      try {
+        plan = options.navigate(navigation);
+      } catch (error) {
+        sendError(
+          id,
+          'core/internal',
+          error instanceof Error ? error.message : 'The view action failed.',
+        );
+        return;
+      }
+
+      if (!plan.ok) {
+        sendError(id, plan.code, plan.message, plan.data);
+        return;
+      }
+
+      // Answer first: a self-close tears the frame down right after this line.
+      send({ v: 1, kind: 'response', id, ok: true, result: plan.result });
+
+      if (plan.action === 'close' && plan.view.id === viewId) {
+        close();
+      }
+
       return;
     }
 
