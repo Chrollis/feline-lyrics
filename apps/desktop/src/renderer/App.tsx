@@ -1,43 +1,29 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import type { FelyricsApi, IpcResult, PluginSummary } from '../preload/api.js';
-import {
-  activateView,
-  availableStageViews,
-  closeView,
-  nextActive,
-  openView,
-  reconcileOpenViews,
-} from './stage.js';
+import { availableStageViews } from './stage.js';
 import {
   availableDockViews,
-  closeDockView,
-  emptyDockStates,
-  openDockView,
-  reconcileDockStates,
-  showDockView,
   viewsByLocation,
   type DockLocation,
   type DockState,
-  type DockStates,
   type DockView,
 } from './dock.js';
 import { createViewBridge, type ViewBridge } from './view-bridge.js';
+import type { ViewActionPlan, ViewNavigationRequest } from './view-actions.js';
 import {
-  resolveViewAction,
-  type ViewActionPlan,
-  type ViewNavigationRequest,
-} from './view-actions.js';
+  applyListRefresh,
+  applyViewAction,
+  emptyShellState,
+  findShellView,
+  markViewFailed,
+  type ShellState,
+} from './view-shell.js';
 
 declare global {
   interface Window {
     felyrics: FelyricsApi;
   }
-}
-
-interface StageState {
-  readonly open: readonly string[];
-  readonly activeId: string | null;
 }
 
 /** The fields the iframe pane needs; stage and dock views both provide them. */
@@ -289,202 +275,87 @@ function DockPanel({
 }
 
 export function App() {
-  const [plugins, setPlugins] = useState<readonly PluginSummary[]>([]);
-  const [stage, setStage] = useState<StageState>({
-    open: [],
-    activeId: null,
-  });
-  const [docks, setDocks] = useState<DockStates>(emptyDockStates);
+  const [shell, setShell] = useState<ShellState>(emptyShellState);
   const [notice, setNotice] = useState('');
   const [method, setMethod] = useState('');
   const [params, setParams] = useState('{}');
   const [answer, setAnswer] = useState('');
-  const [failedViews, setFailedViews] = useState<readonly string[]>([]);
-  const [reloads, setReloads] = useState<Readonly<Record<string, number>>>({});
+  const shellRef = useRef(shell);
 
-  const pluginsRef = useRef(plugins);
-  const stageRef = useRef(stage);
-  const docksRef = useRef(docks);
-  const failedViewsRef = useRef(failedViews);
-
-  useEffect(() => {
-    pluginsRef.current = plugins;
-    stageRef.current = stage;
-    docksRef.current = docks;
-    failedViewsRef.current = failedViews;
-  }, [plugins, stage, docks, failedViews]);
-
-  const markFailed = useCallback((id: string) => {
-    setFailedViews((previous) =>
-      previous.includes(id) ? previous : [...previous, id],
-    );
+  const commit = useCallback((next: ShellState) => {
+    shellRef.current = next;
+    setShell(next);
   }, []);
 
-  const forgetFailed = useCallback((id: string) => {
-    setFailedViews((previous) => previous.filter((item) => item !== id));
-  }, []);
-
-  const navigate = useCallback(
-    (pluginId: string, request: ViewNavigationRequest): ViewActionPlan => {
-      const plugin = pluginsRef.current.find(
-        (candidate) => candidate.id === pluginId,
-      );
-
-      if (plugin === undefined) {
-        return {
-          ok: false,
-          code: 'core/not-ready',
-          message: 'The plugin is no longer installed.',
-          data: { state: 'DISPOSED' },
-        };
-      }
-
-      const plan = resolveViewAction(
-        plugin,
-        {
-          stage: stageRef.current,
-          docks: docksRef.current,
-          failed: failedViewsRef.current,
-        },
-        request,
-      );
-
-      if (!plan.ok) {
-        return plan;
-      }
-
-      const { view } = plan;
-      const id = view.id;
-
-      if (plan.action === 'open') {
-        forgetFailed(id);
-
-        if (failedViewsRef.current.includes(id)) {
-          setReloads((previous) => ({
-            ...previous,
-            [id]: (previous[id] ?? 0) + 1,
-          }));
-        }
-
-        if (view.location === 'stage') {
-          setStage((previous) => {
-            const open = openView(previous.open, id);
-
-            return { open, activeId: activateView(open, id) };
-          });
-        } else {
-          const location = view.location;
-
-          setDocks((previous) =>
-            openDockView(previous, {
-              id,
-              pluginId: view.pluginId,
-              title: view.title,
-              entry: view.entry,
-              defaultLocation: location,
-              methods: view.methods,
-            }),
-          );
-        }
-      } else if (plan.action === 'focus') {
-        if (view.location === 'stage') {
-          setStage((previous) => ({
-            open: previous.open,
-            activeId: id,
-          }));
-        } else {
-          const location = view.location;
-
-          setDocks((previous) => showDockView(previous, location, id));
-        }
-      } else {
-        forgetFailed(id);
-
-        if (view.location === 'stage') {
-          setStage((previous) => {
-            const open = closeView(previous.open, id);
-            const activeId =
-              previous.activeId === id
-                ? nextActive(previous.open, id)
-                : activateView(open, previous.activeId);
-
-            return { open, activeId };
-          });
-        } else {
-          const location = view.location;
-
-          setDocks((previous) => closeDockView(previous, location, id));
-        }
-      }
-
-      return plan;
+  const markFailed = useCallback(
+    (id: string) => {
+      commit(markViewFailed(shellRef.current, id));
     },
-    [forgetFailed],
+    [commit],
   );
 
-  const showList = (result: IpcResult<readonly PluginSummary[]>) => {
-    if (result.ok) {
-      const views = availableStageViews(result.value);
-      const dockViews = availableDockViews(result.value);
-      const available = new Set(
-        [...views, ...dockViews].map((view) => view.id),
-      );
+  const runAction = useCallback(
+    (pluginId: string, request: ViewNavigationRequest): ViewActionPlan => {
+      const transition = applyViewAction(shellRef.current, pluginId, request);
 
-      setPlugins(result.value);
-      setFailedViews((previous) => previous.filter((id) => available.has(id)));
-      setStage((previous) => {
-        const open = reconcileOpenViews(previous.open, views);
+      commit(transition.state);
 
-        return { open, activeId: activateView(open, previous.activeId) };
-      });
-      setDocks((previous) => reconcileDockStates(previous, dockViews));
-      setNotice('');
-    } else {
-      setNotice(messageOf(result));
+      return transition.plan;
+    },
+    [commit],
+  );
+
+  const navigate = useCallback(
+    (pluginId: string, request: ViewNavigationRequest): ViewActionPlan =>
+      runAction(pluginId, request),
+    [runAction],
+  );
+
+  const showList = useCallback(
+    (result: IpcResult<readonly PluginSummary[]>) => {
+      if (result.ok) {
+        commit(applyListRefresh(shellRef.current, result.value));
+        setNotice('');
+      } else {
+        setNotice(messageOf(result));
+      }
+    },
+    [commit],
+  );
+
+  const runView = (
+    id: string,
+    capability: ViewNavigationRequest['capability'],
+  ) => {
+    const view = findShellView(shellRef.current, id);
+
+    if (view !== null) {
+      runAction(view.pluginId, { capability, view: view.shortId });
     }
   };
 
   const openStageView = (id: string) => {
-    forgetFailed(id);
-    setStage((previous) => {
-      const open = openView(previous.open, id);
-
-      return { open, activeId: activateView(open, id) };
-    });
+    runView(id, 'view.open');
   };
 
   const closeStageView = (id: string) => {
-    forgetFailed(id);
-    setStage((previous) => {
-      const open = closeView(previous.open, id);
-      const activeId =
-        previous.activeId === id
-          ? nextActive(previous.open, id)
-          : activateView(open, previous.activeId);
-
-      return { open, activeId };
-    });
+    runView(id, 'view.close');
   };
 
   const showStageView = (id: string) => {
-    setStage((previous) => ({
-      open: previous.open,
-      activeId: activateView(previous.open, id),
-    }));
+    runView(id, 'view.focus');
   };
 
   const openDock = (view: DockView) => {
-    forgetFailed(view.id);
-    setDocks((previous) => openDockView(previous, view));
+    runView(view.id, 'view.open');
   };
 
-  const closeDock = (location: DockLocation, id: string) => {
-    forgetFailed(id);
-    setDocks((previous) => closeDockView(previous, location, id));
+  const closeDock = (id: string) => {
+    runView(id, 'view.close');
   };
 
-  const showDock = (location: DockLocation, id: string) => {
-    setDocks((previous) => showDockView(previous, location, id));
+  const showDock = (id: string) => {
+    runView(id, 'view.focus');
   };
 
   const call = () => {
@@ -506,8 +377,9 @@ export function App() {
 
   useEffect(() => {
     void window.felyrics.plugins.list().then(showList);
-  }, []);
+  }, [showList]);
 
+  const { plugins, stage, docks, reloads } = shell;
   const views = availableStageViews(plugins);
   const viewById = new Map(views.map((view) => [view.id, view]));
   const openViews = stage.open.flatMap((id) => {
@@ -533,12 +405,8 @@ export function App() {
             navigate={navigate}
             onFailed={markFailed}
             onOpen={openDock}
-            onClose={(id) => {
-              closeDock('left', id);
-            }}
-            onShow={(id) => {
-              showDock('left', id);
-            }}
+            onClose={closeDock}
+            onShow={showDock}
           />
         )}
         <div className="workbench-center">
@@ -628,12 +496,8 @@ export function App() {
               navigate={navigate}
               onFailed={markFailed}
               onOpen={openDock}
-              onClose={(id) => {
-                closeDock('bottom', id);
-              }}
-              onShow={(id) => {
-                showDock('bottom', id);
-              }}
+              onClose={closeDock}
+              onShow={showDock}
             />
           )}
         </div>
@@ -646,12 +510,8 @@ export function App() {
             navigate={navigate}
             onFailed={markFailed}
             onOpen={openDock}
-            onClose={(id) => {
-              closeDock('right', id);
-            }}
-            onShow={(id) => {
-              showDock('right', id);
-            }}
+            onClose={closeDock}
+            onShow={showDock}
           />
         )}
       </div>

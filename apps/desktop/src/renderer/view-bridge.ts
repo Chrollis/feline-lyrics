@@ -13,6 +13,11 @@ import type {
   ViewCapability,
   ViewNavigationRequest,
 } from './view-actions.js';
+// The bridge and the App shell share one capability list, so the value comes
+// from the resolver's module and is re-exported for existing bridge tests.
+// @ts-expect-error -- Node tests import this module directly, so the runtime
+// specifier must name the .ts file.
+import { VIEW_CAPABILITIES } from './view-actions.ts';
 
 export const BRIDGE_VERSION = 1;
 export const READY_TIMEOUT_MS = 5_000;
@@ -20,11 +25,7 @@ export const HELLO_TIMEOUT_MS = 5_000;
 export const MAX_MESSAGE_BYTES = 1024 * 1024;
 
 /** The view navigation capabilities this host enables, in init order. */
-export const VIEW_CAPABILITIES = [
-  'view.open',
-  'view.focus',
-  'view.close',
-] as const;
+export { VIEW_CAPABILITIES };
 
 /** The init envelope the iframe gets, with the one port it may use. */
 export interface BridgeInit {

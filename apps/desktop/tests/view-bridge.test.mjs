@@ -19,6 +19,7 @@ import {
   responseEnvelope,
   unknownMethodError,
 } from '../src/renderer/view-bridge.ts';
+import { VIEW_CAPABILITIES as ACTIONS_CAPABILITIES } from '../src/renderer/view-actions.ts';
 
 const PLUGIN_ID = 'felyrics.media';
 const VIEW_ID = 'felyrics.media/player';
@@ -40,8 +41,16 @@ test('each plugin id has one origin and the init names the call capability', () 
     viewId: VIEW_ID,
     token: TOKEN,
     theme: { mode: 'light', tokens: {} },
-    capabilities: ['plugin.call', 'view.open', 'view.focus', 'view.close'],
+    capabilities: ['plugin.call', ...ACTIONS_CAPABILITIES],
   });
+});
+
+test('the bridge re-exports the one capability list from view-actions', () => {
+  assert.equal(VIEW_CAPABILITIES, ACTIONS_CAPABILITIES);
+  assert.deepEqual(
+    [...ACTIONS_CAPABILITIES],
+    ['view.open', 'view.focus', 'view.close'],
+  );
 });
 
 test('a hello is only the version-one hello envelope', () => {
@@ -513,7 +522,7 @@ test('one hello gets the init envelope and one transferred port', (t) => {
     viewId: VIEW_ID,
     token: posted.data.token,
     theme: { mode: 'light', tokens: {} },
-    capabilities: ['plugin.call', 'view.open', 'view.focus', 'view.close'],
+    capabilities: ['plugin.call', ...ACTIONS_CAPABILITIES],
   });
   t.after(() => posted.transfer[0].close());
 });
