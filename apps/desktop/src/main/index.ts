@@ -47,6 +47,7 @@ import {
   hostSettingsPath,
   loadHostPaths,
   pingBackend,
+  removeUserBackend,
   resolvePaths,
   shutdownBackend,
   stopPluginBackend,
@@ -63,6 +64,7 @@ import {
 import { loadOrCreateMirrorConfig } from './mirror-config.js';
 import { installPickedPlugin } from './plugin-install-runtime.js';
 import { installPluginDirectory } from './plugin-install.js';
+import { removePluginFiles, uninstallPlugin } from './plugin-uninstall.js';
 import { createQuitController } from './quit.js';
 import { parseSelfTestArgs, runPackagedKoffiSmoke } from './self-test.js';
 
@@ -634,6 +636,45 @@ async function disableUserPlugin(
 }
 
 /**
+ * Forgets a plugin the app just uninstalled. The backend route goes first and
+ * the host handle second, so a failure part-way still leaves a state the same
+ * uninstall can retry from: the discovery entry is only dropped once the other
+ * two are gone.
+ */
+async function forgetUserPlugin(id: string): Promise<void> {
+  await removeUserBackend(id);
+
+  if (pluginHosts !== null) {
+    pluginHosts.remove(id);
+  }
+
+  discoveredPlugins = discoveredPlugins.filter(
+    (plugin) => !(plugin.root === 'user' && plugin.manifest.id === id),
+  );
+  jobPluginIds.delete(id);
+}
+
+/**
+ * Uninstalls one user plugin: disable (which waits an enable in flight), then
+ * the three directories, then the runtime entries. The package directory is
+ * discovered first so a builtin or unknown id changes nothing.
+ */
+async function uninstallUserPlugin(
+  request: unknown,
+): Promise<readonly PluginSummary[]> {
+  const id = pluginIdFromRequest(request);
+
+  findUserPlugin(id);
+
+  return uninstallPlugin(id, {
+    disable: (target) => userPlugins.disable(target),
+    removeFiles: (target) => removePluginFiles(target, hostPaths()),
+    forget: forgetUserPlugin,
+    list: listPlugins,
+  });
+}
+
+/**
  * Closes plugin hosts on the way out. The table stays reachable until the
  * stops finish so the quit deadline can force-close a host that is still busy;
  * it is cleared in `finally` even when one of them fails.
@@ -806,6 +847,10 @@ ipcMain.handle('plugin:enable', (_event, request: unknown) =>
 
 ipcMain.handle('plugin:disable', (_event, request: unknown) =>
   asResult(() => disableUserPlugin(request)),
+);
+
+ipcMain.handle('plugin:uninstall', (_event, request: unknown) =>
+  asResult(() => uninstallUserPlugin(request)),
 );
 
 ipcMain.handle('plugin:folder', () =>

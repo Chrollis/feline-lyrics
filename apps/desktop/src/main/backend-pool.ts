@@ -240,6 +240,38 @@ export class BackendPool {
     }
   }
 
+  /**
+   * Forgets one user plugin once it is uninstalled: waits a start in flight so
+   * the process cannot appear after the route is gone, closes the process, and
+   * removes both the route and the plugin's directory entry.
+   *
+   * A builtin plugin is refused: its process is the shared builtin group, and
+   * closing it would stop every builtin plugin rather than one user plugin.
+   */
+  async removeUser(id: string): Promise<void> {
+    if (this.#builtinIds.has(id)) {
+      throw new BackendError(
+        'core/not-ready',
+        `${id} is a builtin plugin and has no user backend route`,
+      );
+    }
+
+    const pending = this.#userPending.get(id);
+
+    if (pending) {
+      await pending.catch(() => undefined);
+    }
+
+    const service = this.#user.get(id);
+
+    this.#user.delete(id);
+    this.#userById.delete(id);
+
+    if (service) {
+      await service.close();
+    }
+  }
+
   /** Closes every process; the pool is not reused after close. */
   async close(): Promise<number | null> {
     this.#closed = true;

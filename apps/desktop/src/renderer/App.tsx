@@ -324,6 +324,22 @@ export function App() {
     [commit],
   );
 
+  /**
+   * An uninstall removes the environment and the job files; plugin storage is
+   * the plugin's own data and survives a reinstall, so the confirmation says so.
+   */
+  const uninstall = (id: string) => {
+    const confirmed = window.confirm(
+      `Uninstall ${id}? This deletes its plugin environment and job files. Plugin storage is kept.`,
+    );
+
+    if (!confirmed) {
+      return;
+    }
+
+    void window.felyrics.plugins.uninstall(id).then(showList);
+  };
+
   const runView = (
     id: string,
     capability: ViewNavigationRequest['capability'],
@@ -578,6 +594,19 @@ export function App() {
                 </button>
               )}
               {plugin.message === undefined ? null : <p>{plugin.message}</p>}
+              {plugin.builtin === true ? null : (
+                <>
+                  {' '}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      uninstall(plugin.id);
+                    }}
+                  >
+                    Uninstall
+                  </button>
+                </>
+              )}
               <p>{plugin.methods.join(', ') || 'no public methods'}</p>
             </li>
           ))}

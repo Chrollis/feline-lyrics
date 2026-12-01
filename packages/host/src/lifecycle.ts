@@ -757,6 +757,30 @@ export class PluginHosts {
   }
 
   /**
+   * Drops a plugin from the table once it is disabled.
+   *
+   * A handle that is active or on its way in or out of activation is refused:
+   * removing it would drop the only reference to a process or a channel that
+   * still has to close. Unknown ids answer like every other lookup.
+   */
+  remove(id: string): void {
+    const handle = this.get(id);
+
+    if (
+      handle.state === 'ACTIVE' ||
+      handle.state === 'LOADING' ||
+      handle.state === 'UNLOADING'
+    ) {
+      throw new PluginLifecycleError(
+        'core/not-ready',
+        `${id} must be disabled before it is removed`,
+      );
+    }
+
+    this.handles.delete(id);
+  }
+
+  /**
    * The quit deadline's last resort: force every handle closed. One broken
    * handle must not keep the rest alive, so each is attempted separately.
    */

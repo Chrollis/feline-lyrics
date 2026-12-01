@@ -731,3 +731,150 @@ test('PluginHosts.forceClose reaches every handle', async (t) => {
     assert.equal(closesById.get(id), 1);
   }
 });
+
+test('PluginHosts.remove drops a plugin that never started', async (t) => {
+  const directory = await fixture(ECHO);
+  t.after(() => rm(directory, { recursive: true, force: true }));
+
+  const hosts = new PluginHosts([manifest(directory)], {
+    createChannel: () => {
+      throw new Error('a PENDING plugin has no channel yet');
+    },
+  });
+
+  assert.deepEqual(
+    hosts.list().map((plugin) => plugin.state),
+    ['PENDING'],
+  );
+
+  hosts.remove('fixtures.echo');
+
+  assert.deepEqual(hosts.list(), []);
+  assert.throws(() => hosts.handle('fixtures.echo'), (error) => {
+    assert.equal(error.code, 'protocol/unknown-method');
+
+    return true;
+  });
+});
+
+test('PluginHosts.remove drops a disabled plugin and its route', async (t) => {
+  const directory = await fixture(ECHO);
+  t.after(() => rm(directory, { recursive: true, force: true }));
+
+  const channels = createPair();
+  servePlugin(channels.plugin);
+
+  const hosts = new PluginHosts([manifest(directory)], {
+    createChannel: () => channels.host,
+    activationTimeoutMs: 200,
+  });
+
+  await hosts.enable('fixtures.echo');
+  await hosts.disable('fixtures.echo');
+  hosts.remove('fixtures.echo');
+
+  assert.deepEqual(hosts.list(), []);
+  await assert.rejects(
+    hosts.request('fixtures.echo/echo', { value: 1 }),
+    (error) => {
+      assert.equal(error.code, 'protocol/unknown-method');
+
+      return true;
+    },
+  );
+});
+
+test('PluginHosts.remove refuses a plugin that is still active', async (t) => {
+  const directory = await fixture(ECHO);
+  t.after(() => rm(directory, { recursive: true, force: true }));
+
+  const channels = createPair();
+  servePlugin(channels.plugin);
+
+  const hosts = new PluginHosts([manifest(directory)], {
+    createChannel: () => channels.host,
+    activationTimeoutMs: 200,
+  });
+
+  await hosts.enable('fixtures.echo');
+
+  assert.throws(
+    () => hosts.remove('fixtures.echo'),
+    (error) => {
+      assert.equal(error.code, 'core/not-ready');
+
+      return true;
+    },
+  );
+  assert.equal(hosts.handle('fixtures.echo').state, 'ACTIVE');
+
+  await hosts.disable('fixtures.echo');
+  hosts.remove('fixtures.echo');
+  assert.deepEqual(hosts.list(), []);
+});
+
+test('PluginHosts.remove refuses a plugin that is still loading', async (t) => {
+  const directory = await fixture(`
+export async function activate() {
+  return new Promise(() => {});
+}
+`);
+  t.after(() => rm(directory, { recursive: true, force: true }));
+
+  const channels = createPair();
+  servePlugin(channels.plugin);
+
+  const hosts = new PluginHosts([manifest(directory)], {
+    createChannel: () => channels.host,
+    activationTimeoutMs: 1_000,
+  });
+
+  const enabling = hosts.enable('fixtures.echo');
+
+  assert.throws(
+    () => hosts.remove('fixtures.echo'),
+    (error) => {
+      assert.equal(error.code, 'core/not-ready');
+
+      return true;
+    },
+  );
+
+  hosts.forceClose();
+  await enabling.catch(() => undefined);
+  hosts.remove('fixtures.echo');
+  assert.deepEqual(hosts.list(), []);
+});
+
+test('PluginHosts.remove accepts a plugin that failed to activate', async (t) => {
+  const directory = await fixture(`
+export async function activate() {
+  throw new Error('boom');
+}
+`);
+  t.after(() => rm(directory, { recursive: true, force: true }));
+
+  const channels = createPair();
+  servePlugin(channels.plugin);
+
+  const hosts = new PluginHosts([manifest(directory)], {
+    createChannel: () => channels.host,
+    activationTimeoutMs: 200,
+  });
+
+  await assert.rejects(hosts.enable('fixtures.echo'));
+  assert.equal(hosts.handle('fixtures.echo').state, 'FAILED');
+
+  hosts.remove('fixtures.echo');
+  assert.deepEqual(hosts.list(), []);
+});
+
+test('PluginHosts.remove answers an unknown id like every other lookup', async () => {
+  const hosts = new PluginHosts([], {});
+
+  assert.throws(() => hosts.remove('fixtures.echo'), (error) => {
+    assert.equal(error.code, 'protocol/unknown-method');
+
+    return true;
+  });
+});

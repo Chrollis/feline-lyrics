@@ -81,6 +81,11 @@ export interface FelyricsApi {
     enable(id: string): Promise<IpcResult<readonly PluginSummary[]>>;
     /** Stops the plugin's hosts and its backend process. */
     disable(id: string): Promise<IpcResult<readonly PluginSummary[]>>;
+    /**
+     * Disables the plugin, then removes its environment, job files and package.
+     * Plugin storage is the plugin's data and is left in place.
+     */
+    uninstall(id: string): Promise<IpcResult<readonly PluginSummary[]>>;
     /** Opens the user plugin directory in the file manager. */
     folder(): Promise<IpcResult<string>>;
     /** Copies a picked plugin package into the user root; it starts PENDING. */
