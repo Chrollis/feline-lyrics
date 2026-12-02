@@ -28,6 +28,7 @@
   },
   "dependencies": {
     "@felyrics/plugin-api": "*",
+    "@felyrics/plugin-manifest": "*",
     "@felyrics/toolchain": "*"
   }
 }

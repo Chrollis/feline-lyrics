@@ -25,12 +25,15 @@ export {
   isShortName,
   loadManifest,
   ManifestError,
+  type DockLocation,
+  type DockView,
   type LoadManifestOptions,
   type ManifestErrorCode,
   type ManifestIssue,
   type PluginManifest,
   type PythonTarget,
-} from './manifest.js';
+  type StageView,
+} from '@felyrics/plugin-manifest';
 export {
   DEFAULT_ACTIVATION_TIMEOUT_MS,
   DEFAULT_DISPOSAL_TIMEOUT_MS,

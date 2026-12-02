@@ -7,6 +7,7 @@ import { spawnSync } from 'node:child_process';
 const packages = [
   '@felyrics/toolchain',
   '@felyrics/plugin-api',
+  '@felyrics/plugin-manifest',
   '@felyrics/host',
   '@felyrics/media',
 ];

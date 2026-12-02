@@ -3,7 +3,11 @@ import {
   type PluginHostServices,
   type PluginParams,
 } from '@felyrics/plugin-api';
-import type { DockView, PluginManifest, StageView } from './manifest.js';
+import type {
+  DockView,
+  PluginManifest,
+  StageView,
+} from '@felyrics/plugin-manifest';
 import { BackendError } from './protocol.js';
 import {
   UTILITY_PROTOCOL_VERSION,

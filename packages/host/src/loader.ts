@@ -6,7 +6,7 @@ import {
   ManifestError,
   type ManifestIssue,
   type PluginManifest,
-} from './manifest.js';
+} from '@felyrics/plugin-manifest';
 import { BackendError } from './protocol.js';
 
 /**
