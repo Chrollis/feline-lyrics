@@ -1,4 +1,4 @@
-import { BackendError } from '@felyrics/host';
+import { BackendError, ManifestError } from '@felyrics/host';
 import { ToolchainError } from '@felyrics/toolchain';
 
 import type { IpcResult } from '../preload/api.js';
@@ -16,7 +16,9 @@ export async function asResult<T>(
     return { ok: true, value: await run() };
   } catch (error) {
     const code =
-      error instanceof ToolchainError || error instanceof BackendError
+      error instanceof ToolchainError ||
+      error instanceof BackendError ||
+      error instanceof ManifestError
         ? error.code
         : 'ipc/unexpected';
     const data = error instanceof BackendError ? error.data : undefined;
