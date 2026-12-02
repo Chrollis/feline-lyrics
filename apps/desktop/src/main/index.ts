@@ -70,6 +70,7 @@ import { installPickedPlugin } from './plugin-install-runtime.js';
 import { installPluginDirectory } from './plugin-install.js';
 import { removePluginFiles } from './plugin-uninstall.js';
 import { uninstallUserPlugin as uninstallUserPluginRuntime } from './plugin-uninstall-runtime.js';
+import { uninstallUserPluginRequest as uninstallUserPluginRequestAdapter } from './plugin-uninstall-adapter.js';
 import { createQuitController } from './quit.js';
 import { parseSelfTestArgs, runPackagedKoffiSmoke } from './self-test.js';
 
@@ -634,21 +635,21 @@ async function disableUserPlugin(
 }
 
 /**
- * Uninstalls one user plugin. The controller orders it against an enable in
- * flight; the runtime finds the plugin (refusing a builtin or unknown id),
- * disables it, removes the environment, the job files and the package, and only
- * then forgets the backend route, the host handle and the discovery entry. The
- * package is removed last, so a failure leaves a plugin the same call can retry.
+ * Uninstalls one user plugin. The adapter parses the request and the controller
+ * orders it against an enable in flight; the runtime finds the plugin (refusing
+ * a builtin or unknown id), disables it, removes the environment, the job files
+ * and the package, and only then forgets the backend route, the host handle and
+ * the discovery entry. The package is removed last, so a failure leaves a
+ * plugin the same call can retry.
  */
 async function uninstallUserPluginRequest(
   request: unknown,
 ): Promise<readonly PluginSummary[]> {
-  const id = pluginIdFromRequest(request);
-
-  return userPlugins.uninstall(id, (disable) =>
-    uninstallUserPluginRuntime(id, {
+  return uninstallUserPluginRequestAdapter(request, {
+    parse: pluginIdFromRequest,
+    run: uninstallUserPluginRuntime,
+    sources: {
       find: findUserManifest,
-      disable,
       removeFiles: (target) => removePluginFiles(target, hostPaths()),
       removeBackend: removeUserBackend,
       removeHost: (target) => {
@@ -663,8 +664,9 @@ async function uninstallUserPluginRequest(
       },
       jobIds: jobPluginIds,
       list: listPlugins,
-    }),
-  );
+    },
+    uninstall: (id, run) => userPlugins.uninstall(id, run),
+  });
 }
 
 /**
