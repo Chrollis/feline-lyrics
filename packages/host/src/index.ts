@@ -49,7 +49,7 @@ export {
 export {
   servePlugin,
   type ServePluginOptions,
-} from './plugin-host.js';
+} from '@felyrics/plugin-runner';
 export {
   exceedsPayload,
   isPluginId,

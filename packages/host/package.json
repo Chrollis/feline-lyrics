@@ -31,6 +31,7 @@
     "@felyrics/backend-protocol": "*",
     "@felyrics/plugin-api": "*",
     "@felyrics/plugin-manifest": "*",
+    "@felyrics/plugin-runner": "*",
     "@felyrics/plugin-transport": "*",
     "@felyrics/toolchain": "*"
   }
