@@ -1,0 +1,35 @@
+import type { PluginSummary } from '../preload/api.js';
+
+/** What the plugin list may offer for one row. */
+export interface PluginActions {
+  readonly canEnable: boolean;
+  readonly canDisable: boolean;
+  readonly canUninstall: boolean;
+}
+
+/** The row fields the actions depend on; the rest of a summary is irrelevant. */
+export type PluginActionRow = Pick<
+  PluginSummary,
+  'state' | 'builtin' | 'uninstallable'
+>;
+
+/**
+ * The buttons one plugin row owns.
+ *
+ * A failed row has no host handle behind it, so it offers nothing: its message
+ * already says why. A builtin row is enabled by the app at startup and can
+ * never be uninstalled, so it offers nothing either. A live user row offers
+ * Disable while it is active and Enable otherwise; Uninstall follows the flag
+ * the main process computed, never the row's own state.
+ */
+export function pluginActions(plugin: PluginActionRow): PluginActions {
+  const failed = plugin.state === 'FAILED';
+  const builtin = plugin.builtin === true;
+  const canDisable = !failed && !builtin && plugin.state === 'ACTIVE';
+
+  return {
+    canEnable: !failed && !builtin && !canDisable,
+    canDisable,
+    canUninstall: plugin.uninstallable && !failed,
+  };
+}

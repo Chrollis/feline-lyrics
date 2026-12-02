@@ -182,4 +182,24 @@ test('a discovery failure is never uninstallable', () => {
 
   assert.equal(list[0].builtin, false);
   assert.equal(list[0].uninstallable, false);
+  assert.equal(list[0].directory, 'C:/plugins/someone.broken');
+});
+
+test('a builtin discovery failure keeps its builtin provenance', () => {
+  const list = mergePluginList(
+    [],
+    [
+      {
+        directory: 'C:/app/resources/plugins/broken.builtin',
+        root: 'builtin',
+        code: 'core/manifest-invalid',
+        message: 'broken',
+      },
+    ],
+    { user: new Set(['broken.builtin']) },
+  );
+
+  assert.equal(list[0].builtin, true);
+  assert.equal(list[0].uninstallable, false);
+  assert.equal(list[0].directory, 'C:/app/resources/plugins/broken.builtin');
 });

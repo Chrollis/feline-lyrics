@@ -118,29 +118,3 @@ export async function removePluginFiles(
     }
   }
 }
-
-export interface PluginUninstallActions<T> {
-  /** Disables the hosts and stops the backend; must wait a pending enable. */
-  readonly disable: (id: string) => Promise<unknown>;
-  readonly removeFiles: (id: string) => Promise<void>;
-  /** Drops the runtime entries only once the files are gone. */
-  readonly forget: (id: string) => Promise<void> | void;
-  readonly list: () => Promise<readonly T[]> | readonly T[];
-}
-
-/**
- * The order is the contract: disabling comes first (a failure leaves the
- * plugin installed and running as before), file removal second (a failure
- * leaves it installed but disabled, where a retry starts), and forgetting the
- * runtime entry last, when nothing on disk still refers to it.
- */
-export async function uninstallPlugin<T>(
-  id: string,
-  actions: PluginUninstallActions<T>,
-): Promise<readonly T[]> {
-  await actions.disable(id);
-  await actions.removeFiles(id);
-  await actions.forget(id);
-
-  return actions.list();
-}

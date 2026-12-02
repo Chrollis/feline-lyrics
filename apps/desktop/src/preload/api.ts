@@ -65,6 +65,8 @@ export interface PluginSummary {
    * button that cannot work.
    */
   readonly uninstallable: boolean;
+  /** The directory discovery read, for a failed row; absent on a live row. */
+  readonly directory?: string;
   /** Present when the plugin failed before it could register. */
   readonly message?: string;
 }

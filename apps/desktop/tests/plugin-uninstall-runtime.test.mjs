@@ -253,3 +253,69 @@ test('install, uninstall and reinstall wire the disk and the live table together
     [ID],
   );
 });
+
+test('a file failure forgets nothing and a retry finishes the uninstall', async () => {
+  const events = [];
+  const listed = [{ id: ID, state: 'ACTIVE' }];
+  let filesFail = true;
+  const runtime = {
+    find: () => {
+      events.push('find');
+
+      return { id: ID };
+    },
+    disable: async () => {
+      events.push('disable');
+    },
+    removeFiles: async () => {
+      events.push('files');
+
+      if (filesFail) {
+        throw new Error('the package is still in use');
+      }
+    },
+    removeBackend: async () => {
+      events.push('backend');
+    },
+    removeHost: () => {
+      events.push('host');
+    },
+    forgetDiscovered: () => {
+      events.push('forget');
+    },
+    jobIds: {
+      delete: () => {
+        events.push('job');
+      },
+    },
+    list: () => {
+      events.push('list');
+
+      return listed;
+    },
+  };
+
+  await assert.rejects(
+    uninstallUserPlugin(ID, runtime),
+    /the package is still in use/,
+  );
+  assert.deepEqual(events, ['find', 'disable', 'files']);
+
+  filesFail = false;
+  const result = await uninstallUserPlugin(ID, runtime);
+
+  assert.deepEqual(events, [
+    'find',
+    'disable',
+    'files',
+    'find',
+    'disable',
+    'files',
+    'backend',
+    'host',
+    'forget',
+    'job',
+    'list',
+  ]);
+  assert.equal(result, listed);
+});

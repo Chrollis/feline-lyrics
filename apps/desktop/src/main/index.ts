@@ -13,7 +13,11 @@ import {
   type PluginManifest,
   type PluginTransport,
 } from '@felyrics/host';
-import { asResult, parsePluginCall } from './plugin-ipc.js';
+import {
+  asResult,
+  parsePluginCall,
+  pluginIdFromRequest,
+} from './plugin-ipc.js';
 import { mergePluginList } from './plugin-list.js';
 import {
   UserPluginController,
@@ -518,18 +522,6 @@ async function requestPlugin(request: unknown): Promise<unknown> {
   const { name, params, timeoutMs } = parsePluginCall(request);
 
   return pluginHosts.request(name, params as Record<string, unknown>, timeoutMs);
-}
-
-function pluginIdFromRequest(value: unknown): string {
-  if (typeof value === 'object' && value !== null) {
-    const id = (value as { id?: unknown }).id;
-
-    if (typeof id === 'string' && id.length > 0) {
-      return id;
-    }
-  }
-
-  throw new BackendError('protocol/bad-request', 'a plugin id is required');
 }
 
 function findUserPlugin(id: string): DiscoveredPlugin {

@@ -54,7 +54,8 @@ export function mergePluginList(
       methods: [],
       stageViews: [],
       dockViews: [],
-      builtin: false,
+      builtin: issue.root === 'builtin',
+      directory: issue.directory,
       uninstallable: false,
       message: `${issue.code}: ${issue.message}`,
     };

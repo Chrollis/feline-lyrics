@@ -11,6 +11,7 @@ import {
 } from './dock.js';
 import { createViewBridge, type ViewBridge } from './view-bridge.js';
 import type { ViewActionPlan, ViewNavigationRequest } from './view-actions.js';
+import { pluginActions } from './plugin-actions.js';
 import {
   activateShellView,
   applyListRefresh,
@@ -567,50 +568,58 @@ export function App() {
         </p>
         {notice === '' ? null : <p className="notice">{notice}</p>}
         <ul>
-          {plugins.map((plugin) => (
-            <li key={plugin.id}>
-              <strong>{plugin.id}</strong> <span>{plugin.state}</span>
-              {plugin.builtin === true ? <em> (builtin)</em> : null}{' '}
-              {plugin.builtin === true ? null : plugin.state === 'ACTIVE' ? (
-                <button
-                  type="button"
-                  onClick={() => {
-                    void window.felyrics.plugins
-                      .disable(plugin.id)
-                      .then(showList);
-                  }}
-                >
-                  Disable
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => {
-                    void window.felyrics.plugins
-                      .enable(plugin.id)
-                      .then(showList);
-                  }}
-                >
-                  Enable
-                </button>
-              )}
-              {plugin.message === undefined ? null : <p>{plugin.message}</p>}
-              {plugin.uninstallable ? (
-                <>
-                  {' '}
+          {plugins.map((plugin) => {
+            const actions = pluginActions(plugin);
+
+            return (
+              <li key={plugin.id}>
+                <strong>{plugin.id}</strong> <span>{plugin.state}</span>
+                {plugin.builtin === true ? <em> (builtin)</em> : null}{' '}
+                {actions.canDisable ? (
                   <button
                     type="button"
                     onClick={() => {
-                      uninstall(plugin.id);
+                      void window.felyrics.plugins
+                        .disable(plugin.id)
+                        .then(showList);
                     }}
                   >
-                    Uninstall
+                    Disable
                   </button>
-                </>
-              ) : null}
-              <p>{plugin.methods.join(', ') || 'no public methods'}</p>
-            </li>
-          ))}
+                ) : null}
+                {actions.canEnable ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void window.felyrics.plugins
+                        .enable(plugin.id)
+                        .then(showList);
+                    }}
+                  >
+                    Enable
+                  </button>
+                ) : null}
+                {plugin.directory === undefined ? null : (
+                  <p className="plugin-directory">{plugin.directory}</p>
+                )}
+                {plugin.message === undefined ? null : <p>{plugin.message}</p>}
+                {actions.canUninstall ? (
+                  <>
+                    {' '}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        uninstall(plugin.id);
+                      }}
+                    >
+                      Uninstall
+                    </button>
+                  </>
+                ) : null}
+                <p>{plugin.methods.join(', ') || 'no public methods'}</p>
+              </li>
+            );
+          })}
         </ul>
       </section>
       <section>
