@@ -7,5 +7,10 @@
     "types": ["node"],
     "noEmit": true
   },
-  "include": ["src/main/**/*", "src/preload/**/*", "electron.vite.config.mts"]
+  "include": [
+    "src/main/**/*",
+    "src/preload/**/*",
+    "src/utility/**/*",
+    "electron.vite.config.mts"
+  ]
 }

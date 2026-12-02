@@ -25,6 +25,7 @@ export default defineConfig(
       '**/*.{js,mjs,cjs}',
       'apps/desktop/src/main/**/*.{ts,tsx}',
       'apps/desktop/src/preload/**/*.{ts,tsx}',
+      'apps/desktop/src/utility/**/*.{ts,tsx}',
       'packages/**/*.{ts,tsx}',
     ],
     languageOptions: {
