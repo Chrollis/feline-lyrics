@@ -59,6 +59,14 @@ export interface PluginSummary {
   readonly dockViews: readonly PluginDockView[];
   /** True for a plugin that ships with the app; it cannot be uninstalled. */
   readonly builtin?: boolean;
+  /**
+   * True only for a discovered user plugin with a package on disk. A builtin
+   * row or a discovery failure is not uninstallable, so the UI never offers a
+   * button that cannot work.
+   */
+  readonly uninstallable: boolean;
+  /** The directory discovery read, for a failed row; absent on a live row. */
+  readonly directory?: string;
   /** Present when the plugin failed before it could register. */
   readonly message?: string;
 }
@@ -81,6 +89,11 @@ export interface FelyricsApi {
     enable(id: string): Promise<IpcResult<readonly PluginSummary[]>>;
     /** Stops the plugin's hosts and its backend process. */
     disable(id: string): Promise<IpcResult<readonly PluginSummary[]>>;
+    /**
+     * Disables the plugin, then removes its environment, job files and package.
+     * Plugin storage is the plugin's data and is left in place.
+     */
+    uninstall(id: string): Promise<IpcResult<readonly PluginSummary[]>>;
     /** Opens the user plugin directory in the file manager. */
     folder(): Promise<IpcResult<string>>;
     /** Copies a picked plugin package into the user root; it starts PENDING. */

@@ -84,11 +84,14 @@ export interface UserPluginActions {
  * runs), then let the host table activate it. The backend process starts on the
  * first method call, so an enabled plugin with no traffic costs no process.
  *
- * One controller per app keeps the per-id in-flight map; two windows or a
- * double-clicked button must not build the same venv twice.
+ * One controller per app keeps the per-id in-flight map and one operation chain
+ * per id; two windows or a double-clicked button must not build the same venv
+ * twice, and an uninstall must not race an enable's provisioning.
  */
 export class UserPluginController {
   readonly #pending = new Map<string, Promise<readonly PluginSummary[]>>();
+  readonly #tail = new Map<string, Promise<void>>();
+  readonly #uninstalled = new Set<string>();
   readonly #find: (id: string) => PluginManifest;
   readonly #actions: UserPluginActions;
 
@@ -101,34 +104,94 @@ export class UserPluginController {
   }
 
   enable(id: string): Promise<readonly PluginSummary[]> {
-    return oncePerId(this.#pending, id, async () => {
-      const manifest = this.#find(id);
+    return oncePerId(this.#pending, id, () =>
+      this.#run(id, async () => {
+        const manifest = this.#find(id);
 
-      if (planUserEnable(manifest).provision) {
-        await this.#actions.provision(id, manifest);
-      }
+        if (planUserEnable(manifest).provision) {
+          await this.#actions.provision(id, manifest);
+        }
 
-      await this.#actions.enableHost(id);
+        await this.#actions.enableHost(id);
+
+        return this.#actions.list();
+      }),
+    );
+  }
+
+  /** Disable first, then close the process: a closed process cannot answer. */
+  disable(id: string): Promise<readonly PluginSummary[]> {
+    return this.#run(id, async () => {
+      this.#find(id);
+      await this.#stop(id);
 
       return this.#actions.list();
     });
   }
 
-  /** Disable first, then close the process: a closed process cannot answer. */
-  async disable(id: string): Promise<readonly PluginSummary[]> {
-    this.#find(id);
+  /**
+   * Serializes one uninstall against every other operation for the id.
+   *
+   * The callback composes the disk and runtime work; `disable` is handed back so
+   * it runs inside the same slot, after any enable already in flight. A second
+   * uninstall after a successful one answers the current list: the plugin is
+   * already gone, which is the state the caller asked for.
+   */
+  uninstall(
+    id: string,
+    run: (
+      disable: (id: string) => Promise<void>,
+    ) => Promise<readonly PluginSummary[]>,
+  ): Promise<readonly PluginSummary[]> {
+    return this.#run(id, async () => {
+      if (this.#uninstalled.has(id) && !this.#installed(id)) {
+        return this.#actions.list();
+      }
 
-    // An enable that is still building the environment must settle first: its
-    // `uv venv --clear` and the disable's process stop would otherwise race.
-    const pending = this.#pending.get(id);
+      this.#find(id);
+      const result = await run((target) => this.#stop(target));
 
-    if (pending !== undefined) {
-      await pending.catch(() => undefined);
-    }
+      this.#uninstalled.add(id);
 
+      return result;
+    });
+  }
+
+  async #stop(id: string): Promise<void> {
     await this.#actions.disableHost(id);
     await this.#actions.stopBackend(id);
+  }
 
-    return this.#actions.list();
+  #installed(id: string): boolean {
+    try {
+      this.#find(id);
+
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * The per-id chain: every operation starts after the previous one settled.
+   * `oncePerId` still collapses concurrent enables to the same promise, so this
+   * queue is what orders enable against disable and uninstall.
+   */
+  #run<T>(id: string, operation: () => Promise<T>): Promise<T> {
+    const previous = this.#tail.get(id) ?? Promise.resolve();
+    const task = previous.then(operation);
+    const settled = task.then(
+      () => undefined,
+      () => undefined,
+    );
+
+    this.#tail.set(id, settled);
+    void settled.then(() => {
+      if (this.#tail.get(id) === settled) {
+        this.#tail.delete(id);
+      }
+    });
+
+    return task;
   }
 }

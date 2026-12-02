@@ -11,6 +11,7 @@ import {
 } from './dock.js';
 import { createViewBridge, type ViewBridge } from './view-bridge.js';
 import type { ViewActionPlan, ViewNavigationRequest } from './view-actions.js';
+import { pluginActions } from './plugin-actions.js';
 import {
   activateShellView,
   applyListRefresh,
@@ -324,6 +325,23 @@ export function App() {
     [commit],
   );
 
+  /**
+   * An uninstall removes the package, the environment and the job files; plugin
+   * storage is the plugin's own data and survives a reinstall, so the
+   * confirmation says so.
+   */
+  const uninstall = (id: string) => {
+    const confirmed = window.confirm(
+      `Uninstall ${id}? This deletes the plugin package, its environment, and its job files. Plugin storage is not deleted.`,
+    );
+
+    if (!confirmed) {
+      return;
+    }
+
+    void window.felyrics.plugins.uninstall(id).then(showList);
+  };
+
   const runView = (
     id: string,
     capability: ViewNavigationRequest['capability'],
@@ -550,37 +568,58 @@ export function App() {
         </p>
         {notice === '' ? null : <p className="notice">{notice}</p>}
         <ul>
-          {plugins.map((plugin) => (
-            <li key={plugin.id}>
-              <strong>{plugin.id}</strong> <span>{plugin.state}</span>
-              {plugin.builtin === true ? <em> (builtin)</em> : null}{' '}
-              {plugin.builtin === true ? null : plugin.state === 'ACTIVE' ? (
-                <button
-                  type="button"
-                  onClick={() => {
-                    void window.felyrics.plugins
-                      .disable(plugin.id)
-                      .then(showList);
-                  }}
-                >
-                  Disable
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => {
-                    void window.felyrics.plugins
-                      .enable(plugin.id)
-                      .then(showList);
-                  }}
-                >
-                  Enable
-                </button>
-              )}
-              {plugin.message === undefined ? null : <p>{plugin.message}</p>}
-              <p>{plugin.methods.join(', ') || 'no public methods'}</p>
-            </li>
-          ))}
+          {plugins.map((plugin) => {
+            const actions = pluginActions(plugin);
+
+            return (
+              <li key={plugin.id}>
+                <strong>{plugin.id}</strong> <span>{plugin.state}</span>
+                {plugin.builtin === true ? <em> (builtin)</em> : null}{' '}
+                {actions.canDisable ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void window.felyrics.plugins
+                        .disable(plugin.id)
+                        .then(showList);
+                    }}
+                  >
+                    Disable
+                  </button>
+                ) : null}
+                {actions.canEnable ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void window.felyrics.plugins
+                        .enable(plugin.id)
+                        .then(showList);
+                    }}
+                  >
+                    Enable
+                  </button>
+                ) : null}
+                {plugin.directory === undefined ? null : (
+                  <p className="plugin-directory">{plugin.directory}</p>
+                )}
+                {plugin.message === undefined ? null : <p>{plugin.message}</p>}
+                {actions.canUninstall ? (
+                  <>
+                    {' '}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        uninstall(plugin.id);
+                      }}
+                    >
+                      Uninstall
+                    </button>
+                  </>
+                ) : null}
+                <p>{plugin.methods.join(', ') || 'no public methods'}</p>
+              </li>
+            );
+          })}
         </ul>
       </section>
       <section>

@@ -409,3 +409,88 @@ test('reports a stop failure through console.error', async () => {
 
   await pool.close();
 });
+
+test('removeUser closes the process and drops the route', async () => {
+  const starts = [];
+  const closes = [];
+  const pool = new BackendPool({
+    cacheDir: 'C:\\cache',
+    cwd: 'C:\\backend',
+    builtinPython: 'python.exe',
+    builtin: [],
+    user: [{ id: 'someone.echo', directory: 'C:\\user\\someone.echo' }],
+    userPython: () => 'C:\\env\\venv\\python.exe',
+    start: fakeStarter(starts, closes),
+  });
+
+  await pool.call('someone.echo/echo', {}, 1000);
+  assert.equal(starts.length, 1);
+
+  await pool.removeUser('someone.echo');
+
+  assert.equal(closes.length, 1);
+  await assert.rejects(pool.call('someone.echo/echo', {}, 1000), {
+    code: 'core/not-ready',
+  });
+  assert.equal(starts.length, 1, 'a removed plugin never spawns again');
+});
+
+test('removeUser waits for a process that is still starting', async () => {
+  let release;
+  const gate = new Promise((resolve) => {
+    release = resolve;
+  });
+  const closes = [];
+  const pool = new BackendPool({
+    cacheDir: 'C:\\cache',
+    cwd: 'C:\\backend',
+    builtinPython: 'python.exe',
+    builtin: [],
+    user: [{ id: 'someone.echo', directory: 'C:\\user\\someone.echo' }],
+    userPython: () => 'python.exe',
+    start: (options) =>
+      gate.then(() => ({
+        async request() {
+          return {};
+        },
+        async close() {
+          closes.push(options.pythonExe);
+
+          return 0;
+        },
+      })),
+  });
+
+  const call = pool.call('someone.echo/echo', {}, 1000).catch(() => undefined);
+
+  await Promise.resolve();
+
+  const removed = pool.removeUser('someone.echo');
+
+  release();
+  await removed;
+  await call;
+
+  assert.equal(closes.length, 1);
+  await assert.rejects(pool.call('someone.echo/echo', {}, 1000), {
+    code: 'core/not-ready',
+  });
+});
+
+test('removeUser refuses a builtin id', async () => {
+  const starts = [];
+  const pool = new BackendPool({
+    cacheDir: 'C:\\cache',
+    cwd: 'C:\\backend',
+    builtinPython: 'python.exe',
+    builtin: [{ id: 'builtin.one', directory: 'C:\\plugins\\builtin.one' }],
+    user: [],
+    userPython: () => 'unused',
+    start: fakeStarter(starts, []),
+  });
+
+  await assert.rejects(pool.removeUser('builtin.one'), {
+    code: 'core/not-ready',
+  });
+  assert.equal(starts.length, 0);
+});

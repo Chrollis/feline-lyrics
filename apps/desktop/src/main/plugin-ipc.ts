@@ -83,3 +83,20 @@ function positive(value: unknown): number {
 
   return value;
 }
+
+/**
+ * The `{ id }` envelope the enable, disable and uninstall handlers accept.
+ * One non-empty string id or a refusal: the id names a directory on disk, so
+ * nothing looser may reach the file remover.
+ */
+export function pluginIdFromRequest(value: unknown): string {
+  if (typeof value === 'object' && value !== null) {
+    const id = (value as { id?: unknown }).id;
+
+    if (typeof id === 'string' && id.length > 0) {
+      return id;
+    }
+  }
+
+  throw new BackendError('protocol/bad-request', 'a plugin id is required');
+}

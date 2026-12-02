@@ -31,6 +31,7 @@ export interface BackendService {
   stop(id: string): Promise<void>;
   close(): Promise<number | null>;
   addUser?(plugin: BackendPlugin): void;
+  removeUser?(id: string): Promise<void>;
 }
 
 export type BackendFactory = (plugins: BackendPlugins) => BackendService;
@@ -99,6 +100,26 @@ export async function stopPluginBackend(id: string): Promise<void> {
   if (service !== null) {
     await service.stop(id);
   }
+}
+
+/**
+ * Forgets a user plugin the app just uninstalled: stops its process and drops
+ * the route, so a later call to the same id fails instead of spawning a process
+ * from a directory that no longer exists.
+ */
+export async function removeUserBackend(id: string): Promise<void> {
+  if (service === null) {
+    return;
+  }
+
+  if (service.removeUser === undefined) {
+    throw new BackendError(
+      'core/not-ready',
+      'the backend pool cannot forget a plugin at runtime',
+    );
+  }
+
+  await service.removeUser(id);
 }
 
 /**

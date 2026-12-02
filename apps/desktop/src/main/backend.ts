@@ -143,6 +143,7 @@ export {
   addUserBackend,
   callBackend,
   pingBackend,
+  removeUserBackend,
   shutdownBackend,
   stopPluginBackend,
 } from './backend-registry.js';

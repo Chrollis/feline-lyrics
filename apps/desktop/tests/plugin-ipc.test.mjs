@@ -11,6 +11,7 @@ import { ToolchainError } from '@felyrics/toolchain';
 import {
   asResult,
   parsePluginCall,
+  pluginIdFromRequest,
 } from '../src/main/plugin-ipc.ts';
 
 test('asResult hands back the value', async () => {
@@ -104,6 +105,32 @@ test('a malformed request is refused before the host sees it', () => {
     assert.throws(
       () => parsePluginCall(value),
       (error) => error.code === 'protocol/bad-request',
+      JSON.stringify(value),
+    );
+  }
+});
+
+test('a plugin id request is one non-empty string id', () => {
+  assert.equal(pluginIdFromRequest({ id: 'felyrics.media' }), 'felyrics.media');
+
+  const bad = [
+    undefined,
+    null,
+    'felyrics.media',
+    3,
+    ['felyrics.media'],
+    {},
+    { id: '' },
+    { id: 3 },
+    { id: null },
+  ];
+
+  for (const value of bad) {
+    assert.throws(
+      () => pluginIdFromRequest(value),
+      (error) =>
+        error.code === 'protocol/bad-request' &&
+        error.message === 'a plugin id is required',
       JSON.stringify(value),
     );
   }

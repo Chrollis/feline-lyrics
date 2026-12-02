@@ -13,7 +13,11 @@ import {
   type PluginManifest,
   type PluginTransport,
 } from '@felyrics/host';
-import { asResult, parsePluginCall } from './plugin-ipc.js';
+import {
+  asResult,
+  parsePluginCall,
+  pluginIdFromRequest,
+} from './plugin-ipc.js';
 import { mergePluginList } from './plugin-list.js';
 import {
   UserPluginController,
@@ -47,6 +51,7 @@ import {
   hostSettingsPath,
   loadHostPaths,
   pingBackend,
+  removeUserBackend,
   resolvePaths,
   shutdownBackend,
   stopPluginBackend,
@@ -63,6 +68,10 @@ import {
 import { loadOrCreateMirrorConfig } from './mirror-config.js';
 import { installPickedPlugin } from './plugin-install-runtime.js';
 import { installPluginDirectory } from './plugin-install.js';
+import { removePluginFiles } from './plugin-uninstall.js';
+import { uninstallUserPlugin as uninstallUserPluginRuntime } from './plugin-uninstall-runtime.js';
+import { uninstallUserPluginRequest as uninstallUserPluginRequestAdapter } from './plugin-uninstall-adapter.js';
+import { createUninstallSources } from './plugin-uninstall-sources.js';
 import { createQuitController } from './quit.js';
 import { parseSelfTestArgs, runPackagedKoffiSmoke } from './self-test.js';
 
@@ -453,9 +462,14 @@ async function enableBuiltinPlugins(pythonVersion: string): Promise<void> {
 
 /** Hosts plus the directories discovery could not turn into a plugin. */
 function listPlugins(): readonly PluginSummary[] {
-  return mergePluginList(pluginHosts?.list() ?? [], pluginFailures).map(
-    (summary) => ({ ...summary, builtin: builtinIds.has(summary.id) }),
-  );
+  return mergePluginList(pluginHosts?.list() ?? [], pluginFailures, {
+    user: new Set(
+      discoveredPlugins
+        .filter((plugin) => plugin.root === 'user')
+        .map((plugin) => plugin.manifest.id),
+    ),
+    builtin: builtinIds,
+  });
 }
 
 /**
@@ -510,18 +524,6 @@ async function requestPlugin(request: unknown): Promise<unknown> {
   const { name, params, timeoutMs } = parsePluginCall(request);
 
   return pluginHosts.request(name, params as Record<string, unknown>, timeoutMs);
-}
-
-function pluginIdFromRequest(value: unknown): string {
-  if (typeof value === 'object' && value !== null) {
-    const id = (value as { id?: unknown }).id;
-
-    if (typeof id === 'string' && id.length > 0) {
-      return id;
-    }
-  }
-
-  throw new BackendError('protocol/bad-request', 'a plugin id is required');
 }
 
 function findUserPlugin(id: string): DiscoveredPlugin {
@@ -631,6 +633,37 @@ async function disableUserPlugin(
   request: unknown,
 ): Promise<readonly PluginSummary[]> {
   return userPlugins.disable(pluginIdFromRequest(request));
+}
+
+/**
+ * Uninstalls one user plugin. The adapter parses the request and the controller
+ * orders it against an enable in flight; the runtime finds the plugin (refusing
+ * a builtin or unknown id), disables it, removes the environment, the job files
+ * and the package, and only then forgets the backend route, the host handle and
+ * the discovery entry. The package is removed last, so a failure leaves a
+ * plugin the same call can retry.
+ */
+async function uninstallUserPluginRequest(
+  request: unknown,
+): Promise<readonly PluginSummary[]> {
+  return uninstallUserPluginRequestAdapter(request, {
+    parse: pluginIdFromRequest,
+    run: uninstallUserPluginRuntime,
+    sources: createUninstallSources({
+      hostPaths,
+      removePluginFiles,
+      hosts: () => pluginHosts,
+      discovered: () => discoveredPlugins,
+      setDiscovered: (next) => {
+        discoveredPlugins = next;
+      },
+      find: findUserManifest,
+      removeBackend: removeUserBackend,
+      jobIds: jobPluginIds,
+      list: listPlugins,
+    }),
+    uninstall: (id, run) => userPlugins.uninstall(id, run),
+  });
 }
 
 /**
@@ -806,6 +839,10 @@ ipcMain.handle('plugin:enable', (_event, request: unknown) =>
 
 ipcMain.handle('plugin:disable', (_event, request: unknown) =>
   asResult(() => disableUserPlugin(request)),
+);
+
+ipcMain.handle('plugin:uninstall', (_event, request: unknown) =>
+  asResult(() => uninstallUserPluginRequest(request)),
 );
 
 ipcMain.handle('plugin:folder', () =>
