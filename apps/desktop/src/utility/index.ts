@@ -1,12 +1,14 @@
-import { servePlugin, type PluginHostTransport } from '@felyrics/host';
+import { servePlugin } from '@felyrics/plugin-runner';
+import type { PluginHostTransport } from '@felyrics/plugin-transport';
 
 /**
  * The plugin host: one Electron utility process per plugin.
  *
  * It owns no window and no DOM; `process.parentPort` is the only channel it has,
  * and everything it runs comes from the manifest the main process sent. Keeping
- * this file this small is the point: the lifecycle lives in `@felyrics/host`,
- * where the tests can drive both ends of the channel in one process.
+ * this file this small is the point: the child runtime lives in
+ * `@felyrics/plugin-runner`, and the lifecycle tests drive both ends of the
+ * channel in one process.
  */
 const port = process.parentPort;
 
