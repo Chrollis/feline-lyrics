@@ -7,7 +7,7 @@ import {
   type ManifestIssue,
   type PluginManifest,
 } from '@felyrics/plugin-manifest';
-import { BackendError } from './protocol.js';
+import { BackendError } from '@felyrics/backend-protocol';
 
 /**
  * Plugin discovery: two roots, one level, directory name equals plugin id.

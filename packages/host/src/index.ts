@@ -71,12 +71,15 @@ export {
 } from '@felyrics/plugin-api';
 export {
   BackendError,
-  DEFAULT_REQUEST_TIMEOUT_MS,
+  MAX_LINE_CHARS,
   PROTOCOL_VERSION,
+  type ServiceMessage,
+} from '@felyrics/backend-protocol';
+export {
+  DEFAULT_REQUEST_TIMEOUT_MS,
   startService,
   type ServiceClient,
   type ServiceJob,
-  type ServiceMessage,
   type ServiceOptions,
   type ServiceRequestOptions,
 } from './protocol.js';

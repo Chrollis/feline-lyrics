@@ -8,7 +8,7 @@ import type {
   PluginManifest,
   StageView,
 } from '@felyrics/plugin-manifest';
-import { BackendError } from './protocol.js';
+import { BackendError } from '@felyrics/backend-protocol';
 import {
   UTILITY_PROTOCOL_VERSION,
   type PluginEvent,
