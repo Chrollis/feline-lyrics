@@ -20,11 +20,17 @@ function npmRun(args) {
   }
 
   // A direct `node scripts/build-packages.mjs` has no npm to reuse. Windows
-  // needs the .cmd shim and a shell to start it.
-  return spawnSync(windows ? 'npm.cmd' : 'npm', args, {
-    stdio: 'inherit',
-    shell: windows,
-  });
+  // starts the .cmd shim through cmd.exe instead of spawn's shell option,
+  // which avoids Node's DEP0190 warning about shell arguments.
+  if (windows) {
+    return spawnSync(
+      process.env.ComSpec ?? 'cmd.exe',
+      ['/d', '/s', '/c', 'npm.cmd', ...args],
+      { stdio: 'inherit' },
+    );
+  }
+
+  return spawnSync('npm', args, { stdio: 'inherit' });
 }
 
 for (const pkg of packages) {
