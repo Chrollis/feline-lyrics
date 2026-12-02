@@ -4,11 +4,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
-import {
-  PluginHandle,
-  PluginHosts,
-  servePlugin,
-} from '../dist/index.js';
+import { PluginHandle, PluginHosts } from '../dist/index.js';
+import { servePlugin } from '@felyrics/plugin-runner';
 
 /** A pair of endpoints that delivers asynchronously, like a real port. */
 function createPair() {
