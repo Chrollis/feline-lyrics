@@ -13,7 +13,7 @@ import {
   UTILITY_PROTOCOL_VERSION,
   type PluginEvent,
   type PluginTransport,
-} from './utility-protocol.js';
+} from '@felyrics/plugin-transport';
 
 /**
  * The host-side lifecycle of one plugin.

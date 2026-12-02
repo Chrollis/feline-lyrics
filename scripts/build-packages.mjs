@@ -8,6 +8,7 @@ const packages = [
   '@felyrics/toolchain',
   '@felyrics/plugin-api',
   '@felyrics/plugin-manifest',
+  '@felyrics/plugin-transport',
   '@felyrics/backend-protocol',
   '@felyrics/backend-client',
   '@felyrics/host',

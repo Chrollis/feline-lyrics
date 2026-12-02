@@ -1,9 +1,4 @@
 export {
-  createUtilityChannel,
-  type UtilityChannelOptions,
-  type UtilityChild,
-} from './channel.js';
-export {
   JOB_HOST,
   JOB_ID,
   JOB_ORIGIN,
@@ -84,11 +79,14 @@ export {
   type ServiceRequestOptions,
 } from '@felyrics/backend-client';
 export {
+  createUtilityChannel,
   isUtilityProtocolVersion,
   UTILITY_PROTOCOL_VERSION,
   type HostCommand,
   type PluginEvent,
   type PluginHostTransport,
   type PluginTransport,
+  type UtilityChannelOptions,
+  type UtilityChild,
   type WireError,
-} from './utility-protocol.js';
+} from '@felyrics/plugin-transport';

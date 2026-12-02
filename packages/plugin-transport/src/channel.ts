@@ -3,7 +3,7 @@ import type { PluginEvent, PluginTransport } from './utility-protocol.js';
 /**
  * The slice of Electron's `UtilityProcess` this file uses.
  *
- * Declaring it here keeps `@felyrics/host` free of a runtime `electron`
+ * Declaring it here keeps this package free of a runtime `electron`
  * dependency: the app passes the real object in, the tests pass a fake, and the
  * lifecycle above never learns which one it holds.
  */

@@ -16,7 +16,7 @@ import {
   type PluginEvent,
   type PluginHostTransport,
   type WireError,
-} from './utility-protocol.js';
+} from '@felyrics/plugin-transport';
 
 /**
  * The plugin host: the only code that runs inside a plugin's utility process.
