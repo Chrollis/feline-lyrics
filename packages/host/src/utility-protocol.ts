@@ -1,4 +1,4 @@
-import type { PluginParams } from './plugin.js';
+import type { PluginParams } from '@felyrics/plugin-api';
 
 /**
  * The messages between the host (main process) and a plugin host (one

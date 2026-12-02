@@ -3,6 +3,7 @@ import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 
 import {
+  isPluginId,
   JOB_ID,
   JOB_ORIGIN,
   PLUGIN_ID,
@@ -91,11 +92,53 @@ test('does not accept another host or scheme', () => {
   assert.equal(resolveJobFile(jobsRoot, 'not a url', pluginIds), null);
 });
 
+test('serves ids that follow the canonical grammar', () => {
+  for (const id of ['felyrics.media', 'fixtures.echo', 'media.con']) {
+    assert.equal(
+      resolveJobFile(jobsRoot, `${JOB_ORIGIN}/${id}/${job}/0001.png`, new Set([id])),
+      join(jobsRoot, id, job, '0001.png'),
+    );
+  }
+});
+
+test('refuses ids outside the canonical grammar', () => {
+  for (const id of [
+    'con.media',
+    'nul.media',
+    'com1.media',
+    'lpt9.media',
+    'felyrics.media.extra',
+    '/felyrics.media',
+    'Felyrics.Media',
+    'media..echo',
+    'media--echo',
+  ]) {
+    assert.equal(isPluginId(id), false, id);
+    assert.equal(PLUGIN_ID.test(id), false, id);
+  }
+
+  // Even a discovered id that a broken source listed cannot be served.
+  const discovered = new Set(['con.media', 'felyrics.media.extra']);
+
+  assert.equal(
+    resolveJobFile(jobsRoot, `${JOB_ORIGIN}/con.media/${job}/0001.png`, discovered),
+    null,
+  );
+  assert.equal(
+    resolveJobFile(
+      jobsRoot,
+      `${JOB_ORIGIN}/felyrics.media.extra/${job}/0001.png`,
+      discovered,
+    ),
+    null,
+  );
+});
+
 test('the shapes are what the backend writes', () => {
   assert.equal(JOB_ID.test(job), true);
   assert.equal(JOB_ID.test('A'.repeat(32)), false);
   assert.equal(JOB_ID.test(job.slice(1)), false);
   assert.equal(PLUGIN_ID.test(plugin), true);
-  assert.equal(PLUGIN_ID.test('someone.echo'), true);
+  assert.equal(PLUGIN_ID.test('fixtures.echo'), true);
   assert.equal(PLUGIN_ID.test('not a plugin'), false);
 });

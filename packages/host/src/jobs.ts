@@ -1,5 +1,7 @@
 import { resolve, sep } from 'node:path';
 
+import { isPluginId } from '@felyrics/plugin-api';
+
 /**
  * The job origin: the host writes results into the cache, so the renderer needs
  * an address for them that is not the page origin. `app://job/<plugin>/<job>/<file>`
@@ -19,9 +21,6 @@ export const JOB_ORIGIN = `${JOB_SCHEME}://${JOB_HOST}`;
 
 /** Job directories are `uuid4().hex`, so this is exactly what may be served. */
 export const JOB_ID = /^[0-9a-f]{32}$/;
-
-/** The same charset the manifest derives ids from: kebab segments, dot-joined. */
-export const PLUGIN_ID = /^[a-z0-9]+(?:[.-][a-z0-9]+)*$/;
 
 /**
  * Maps `app://job/<plugin>/<job>/<file>` to a path under `jobsRoot`.
@@ -70,7 +69,7 @@ export function resolveJobFile(
   const [plugin, job, file] = segments as [string, string, string];
 
   if (
-    !PLUGIN_ID.test(plugin) ||
+    !isPluginId(plugin) ||
     !pluginIds.has(plugin) ||
     !JOB_ID.test(job) ||
     file.startsWith('.')

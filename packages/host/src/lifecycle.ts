@@ -1,6 +1,10 @@
+import {
+  exceedsPayload,
+  type PluginHostServices,
+  type PluginParams,
+} from '@felyrics/plugin-api';
 import type { DockView, PluginManifest, StageView } from './manifest.js';
-import type { PluginHostServices, PluginParams } from './plugin.js';
-import { BackendError, exceedsPayload } from './protocol.js';
+import { BackendError } from './protocol.js';
 import {
   UTILITY_PROTOCOL_VERSION,
   type PluginEvent,

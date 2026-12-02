@@ -1,6 +1,8 @@
 import { readFile } from 'node:fs/promises';
 import { isAbsolute, join, resolve } from 'node:path';
 
+import { PLUGIN_API } from '@felyrics/plugin-api';
+
 /**
  * The plugin manifest, validated before a line of plugin code runs.
  *
@@ -11,8 +13,6 @@ import { isAbsolute, join, resolve } from 'node:path';
  * problem is collected into one error so an author fixes one list rather than
  * one field per run.
  */
-
-export const PLUGIN_API = 1;
 
 /** The `python` key of `felyrics.backend`, already split at the colon. */
 export interface PythonTarget {

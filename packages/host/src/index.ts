@@ -8,7 +8,6 @@ export {
   JOB_ID,
   JOB_ORIGIN,
   JOB_SCHEME,
-  PLUGIN_ID,
   resolveJobFile,
 } from './jobs.js';
 export {
@@ -26,7 +25,6 @@ export {
   isShortName,
   loadManifest,
   ManifestError,
-  PLUGIN_API,
   type LoadManifestOptions,
   type ManifestErrorCode,
   type ManifestIssue,
@@ -55,6 +53,11 @@ export {
   type ServePluginOptions,
 } from './plugin-host.js';
 export {
+  exceedsPayload,
+  isPluginId,
+  MAX_PAYLOAD_BYTES,
+  PLUGIN_API,
+  PLUGIN_ID,
   type BackendCallOptions,
   type PickFileOptions,
   type PluginBackend,
@@ -62,7 +65,7 @@ export {
   type PluginHostServices,
   type PluginMethod,
   type PluginParams,
-} from './plugin.js';
+} from '@felyrics/plugin-api';
 export {
   BackendError,
   DEFAULT_REQUEST_TIMEOUT_MS,

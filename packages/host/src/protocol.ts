@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process';
 import { StringDecoder } from 'node:string_decoder';
 
+import { MAX_PAYLOAD_BYTES, exceedsPayload } from '@felyrics/plugin-api';
 import { ToolchainError } from '@felyrics/toolchain';
 
 /**
@@ -9,9 +10,6 @@ import { ToolchainError } from '@felyrics/toolchain';
  * not the build the other expects, which the files on disk cannot reveal.
  */
 export const PROTOCOL_VERSION = 1;
-
-/** The most one result may carry, per the plugin contract (B §4). */
-export const MAX_PAYLOAD_BYTES = 1024 * 1024;
 
 /**
  * One line is one message. A backend that writes more than this without a
@@ -22,18 +20,6 @@ export const MAX_PAYLOAD_BYTES = 1024 * 1024;
  * fixed so a result exactly at the payload bound still fits on one line.
  */
 export const MAX_LINE_CHARS = MAX_PAYLOAD_BYTES + 64 * 1024;
-
-/**
- * Whether one value, as JSON, is larger than the payload bound. A value that
- * cannot be serialized is not a size problem; the write path refuses it later.
- */
-export function exceedsPayload(value: unknown): boolean {
-  try {
-    return Buffer.byteLength(JSON.stringify(value) ?? '') > MAX_PAYLOAD_BYTES;
-  } catch {
-    return false;
-  }
-}
 
 /**
  * Reads the version the other side reported, out of an error's open `data`.

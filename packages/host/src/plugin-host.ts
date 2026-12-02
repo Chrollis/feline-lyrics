@@ -1,15 +1,15 @@
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-import type {
-  PickFileOptions,
-  PluginBackend,
-  PluginContext,
-  PluginHostServices,
-  PluginMethod,
-  PluginParams,
-} from './plugin.js';
-import { exceedsPayload } from './protocol.js';
+import {
+  exceedsPayload,
+  type PickFileOptions,
+  type PluginBackend,
+  type PluginContext,
+  type PluginHostServices,
+  type PluginMethod,
+  type PluginParams,
+} from '@felyrics/plugin-api';
 import {
   UTILITY_PROTOCOL_VERSION,
   type HostCommand,

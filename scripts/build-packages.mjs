@@ -4,7 +4,12 @@
 
 import { spawnSync } from 'node:child_process';
 
-const packages = ['@felyrics/toolchain', '@felyrics/host', '@felyrics/media'];
+const packages = [
+  '@felyrics/toolchain',
+  '@felyrics/plugin-api',
+  '@felyrics/host',
+  '@felyrics/media',
+];
 
 const windows = process.platform === 'win32';
 

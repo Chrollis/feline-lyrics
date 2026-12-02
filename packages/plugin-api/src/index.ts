@@ -1,12 +1,58 @@
 /**
- * The TypeScript surface a plugin is written against.
+ * The plugin-facing interface: the TypeScript surface a plugin is written
+ * against, plus the contract values both sides have to agree on.
  *
  * This is the v0 subset the media plugin needs: identity, the api it declared,
  * the public methods it registers, a host service (the file picker), and one
  * way to reach the plugin's own backend. Workers and storage arrive with the
  * host that can enforce them; declaring them earlier would let a plugin compile
  * against something nothing can honour.
+ *
+ * The package is Node-free on purpose: plugin code and the utility process
+ * compile it, so the source may use globals (`TextEncoder`) and never `node:`.
  */
+
+/** The api version this host and its plugin manifest speak. */
+export const PLUGIN_API = 1;
+
+/**
+ * The most one result may carry, per the plugin contract (B §4).
+ *
+ * The backend protocol sizes its line bound from this value, so the two sides
+ * cannot disagree about when a result is too large.
+ */
+export const MAX_PAYLOAD_BYTES = 1024 * 1024;
+
+/**
+ * The canonical plugin id: exactly two lowercase kebab segments joined by one
+ * dot, for example `felyrics.media`.
+ *
+ * The first segment is also a directory name, and Windows reserves these device
+ * names in every directory. The lookahead refuses them inside the expression
+ * itself, so a caller that only has `.test()` cannot bypass the check. Only the
+ * first segment is a directory name of its own; `media.con` is a valid id.
+ */
+export const PLUGIN_ID =
+  /^(?!(?:con|prn|aux|nul|com[1-9]|lpt[1-9])\.)[a-z0-9]+(?:-[a-z0-9]+)*\.[a-z0-9]+(?:-[a-z0-9]+)*$/;
+
+const encoder = new TextEncoder();
+
+/**
+ * Whether one value, as JSON, is larger than the payload bound. A value that
+ * cannot be serialized is not a size problem; the write path refuses it later.
+ */
+export function exceedsPayload(value: unknown): boolean {
+  try {
+    return encoder.encode(JSON.stringify(value) ?? '').length > MAX_PAYLOAD_BYTES;
+  } catch {
+    return false;
+  }
+}
+
+/** Whether `value` is a canonical plugin id. */
+export function isPluginId(value: unknown): value is string {
+  return typeof value === 'string' && PLUGIN_ID.test(value);
+}
 
 /** The JSON object every method receives. */
 export type PluginParams = Readonly<Record<string, unknown>>;
