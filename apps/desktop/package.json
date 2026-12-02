@@ -22,6 +22,7 @@
   },
   "devDependencies": {
     "@felyrics/host": "*",
+    "@felyrics/plugin-discovery": "*",
     "@felyrics/plugin-runner": "*",
     "@felyrics/plugin-transport": "*",
     "@felyrics/toolchain": "*",

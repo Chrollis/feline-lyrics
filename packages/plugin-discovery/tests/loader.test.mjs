@@ -79,6 +79,31 @@ test('a missing root contributes no plugins', async () => {
   );
 });
 
+test('a file used as a root is reported, not thrown', async () => {
+  const builtin = await root();
+  const fileRoot = join(await root(), 'not-a-directory');
+
+  await plugin(builtin, 'felyrics.media');
+  await writeFile(fileRoot, '');
+
+  // Awaiting is the assertion that discovery finishes: an unreadable root is a
+  // DiscoveryIssue, not an exception escaping to startup.
+  const { plugins, issues } = await discoverPlugins([
+    { path: builtin, kind: 'builtin' },
+    { path: fileRoot, kind: 'user' },
+  ]);
+
+  assert.deepEqual(
+    plugins.map((plugin) => plugin.manifest.id),
+    ['felyrics.media'],
+  );
+  assert.equal(issues.length, 1);
+  assert.equal(issues[0].code, 'core/root-unreadable');
+  assert.equal(issues[0].root, 'user');
+  assert.equal(issues[0].directory, fileRoot);
+  assert.match(issues[0].message, /cannot list/);
+});
+
 test('the builtin copy wins over a user copy of the same id', async () => {
   const builtin = await root();
   const user = await root();

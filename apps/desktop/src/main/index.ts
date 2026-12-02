@@ -6,13 +6,15 @@ import { join } from 'node:path';
 import {
   BackendError,
   createUtilityChannel,
-  discoverPlugins,
   PluginHosts,
-  type DiscoveredPlugin,
-  type DiscoveryIssue,
   type PluginManifest,
   type PluginTransport,
 } from '@felyrics/host';
+import {
+  discoverPlugins,
+  type DiscoveredPlugin,
+  type DiscoveryIssue,
+} from '@felyrics/plugin-discovery';
 import {
   asResult,
   parsePluginCall,

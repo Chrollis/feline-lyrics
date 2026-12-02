@@ -10,6 +10,7 @@ const packages = [
   '@felyrics/plugin-manifest',
   '@felyrics/plugin-transport',
   '@felyrics/backend-protocol',
+  '@felyrics/plugin-discovery',
   '@felyrics/backend-client',
   '@felyrics/plugin-runner',
   '@felyrics/host',

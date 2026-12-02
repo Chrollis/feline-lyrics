@@ -1,6 +1,7 @@
 import { join, resolve } from 'node:path';
 
-import { BackendError, discoverPlugins, issueId } from '@felyrics/host';
+import { BackendError } from '@felyrics/host';
+import { discoverPlugins, issueId } from '@felyrics/plugin-discovery';
 import {
   readRequirements,
   type PluginDoctorSpec,

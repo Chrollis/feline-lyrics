@@ -30,6 +30,7 @@
     "@felyrics/backend-client": "*",
     "@felyrics/backend-protocol": "*",
     "@felyrics/plugin-api": "*",
+    "@felyrics/plugin-discovery": "*",
     "@felyrics/plugin-manifest": "*",
     "@felyrics/plugin-runner": "*",
     "@felyrics/plugin-transport": "*",

@@ -4,11 +4,8 @@ import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import {
-  discoverPlugins,
-  PluginHosts,
-  UTILITY_PROTOCOL_VERSION,
-} from '@felyrics/host';
+import { PluginHosts, UTILITY_PROTOCOL_VERSION } from '@felyrics/host';
+import { discoverPlugins } from '@felyrics/plugin-discovery';
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 const MEDIA_ROOT = join(REPO_ROOT, 'plugins', 'felyrics.media');

@@ -15,7 +15,7 @@ export {
   type DiscoveryResult,
   type PluginRoot,
   type PluginRootKind,
-} from './loader.js';
+} from '@felyrics/plugin-discovery';
 export {
   isShortName,
   loadManifest,

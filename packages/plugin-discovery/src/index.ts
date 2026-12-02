@@ -7,7 +7,6 @@ import {
   type ManifestIssue,
   type PluginManifest,
 } from '@felyrics/plugin-manifest';
-import { BackendError } from '@felyrics/backend-protocol';
 
 /**
  * Plugin discovery: two roots, one level, directory name equals plugin id.
@@ -62,10 +61,9 @@ export async function discoverPluginDirectories(
       return [];
     }
 
-    throw new BackendError(
-      'core/backend-failed',
-      `cannot list ${root.path}: ${describe(error)}`,
-    );
+    throw new Error(`cannot list ${root.path}: ${describe(error)}`, {
+      cause: error,
+    });
   }
 
   return entries
@@ -163,18 +161,22 @@ export function issueId(issue: DiscoveryIssue): string {
 function isMissing(error: unknown): boolean {
   const code = (error as { code?: unknown }).code;
 
-  return code === 'ENOENT' || code === 'ENOTDIR';
+  return code === 'ENOENT';
 }
 
 function describe(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+/**
+ * A root that cannot be listed. Only readdir failures reach here, so the code
+ * is always `core/root-unreadable`; a missing root is not an issue at all.
+ */
 function rootIssue(root: PluginRoot, error: unknown): DiscoveryIssue {
   return {
     directory: root.path,
     root: root.kind,
-    code: error instanceof BackendError ? error.code : 'core/backend-failed',
+    code: 'core/root-unreadable',
     message: describe(error),
     issues: [],
   };
