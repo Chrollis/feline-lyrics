@@ -39,7 +39,7 @@ export {
   type PluginIssue,
   type PluginState,
   type PluginSummary,
-} from './lifecycle.js';
+} from '@felyrics/plugin-lifecycle';
 export {
   resolveHostPaths,
   type HostPathInputs,
