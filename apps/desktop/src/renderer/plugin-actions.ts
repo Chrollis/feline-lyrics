@@ -16,8 +16,9 @@ export type PluginActionRow = Pick<
 /**
  * The buttons one plugin row owns.
  *
- * A FAILED row offers no Enable/Disable: there is no host to start or stop, and
- * its message already says why. Uninstall follows the main-process
+ * A FAILED row offers no Enable/Disable: there is no host to start or stop. A
+ * discovery failure also carries a message saying why; a live row that failed
+ * after loading has none. Uninstall follows the main-process
  * `uninstallable` flag, never the row's own state: a discovery failure has no
  * package and clears it, while a live user plugin keeps it even after a load
  * failure, where removing the broken install is the useful action. A builtin

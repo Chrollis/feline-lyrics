@@ -390,3 +390,54 @@ test('a builtin or unknown id keeps the core/not-ready error', async () => {
     return error.code === 'core/not-ready';
   });
 });
+
+test('a failed uninstall runs again on retry, then the third call is cached', async () => {
+  let installed = true;
+  let runs = 0;
+  const failure = new Error('the package is still in use');
+  const listed = [{ id: 'someone.plugin', state: 'DISPOSED' }];
+  const find = () => {
+    if (!installed) {
+      throw gone('someone.plugin');
+    }
+
+    return manifest();
+  };
+  const controller = new UserPluginController(
+    find,
+    actions({ list: () => listed }),
+  );
+
+  await assert.rejects(
+    controller.uninstall('someone.plugin', async (disable) => {
+      runs += 1;
+      await disable('someone.plugin');
+      throw failure;
+    }),
+    (error) => error === failure,
+  );
+  assert.equal(runs, 1, 'the failing run happened');
+
+  const second = await controller.uninstall(
+    'someone.plugin',
+    async (disable) => {
+      runs += 1;
+      await disable('someone.plugin');
+      installed = false;
+
+      return listed;
+    },
+  );
+
+  assert.equal(runs, 2, 'the failure did not mark the plugin as uninstalled');
+  assert.equal(second, listed);
+
+  const third = await controller.uninstall('someone.plugin', async () => {
+    runs += 1;
+
+    return [];
+  });
+
+  assert.equal(runs, 2, 'the third call answers from the already-gone cache');
+  assert.equal(third, listed);
+});

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import { uninstallUserPluginRequest } from '../src/main/plugin-uninstall-adapter.ts';
-import { pluginIdFromRequest } from '../src/main/plugin-ipc.ts';
+import { asResult, pluginIdFromRequest } from '../src/main/plugin-ipc.ts';
 import { uninstallUserPlugin as uninstallUserPluginRuntime } from '../src/main/plugin-uninstall-runtime.ts';
 
 const ID = 'fixtures.echo';
@@ -144,4 +144,25 @@ test('a failing backend removal stops before the handle and the list', async () 
       skipped,
     );
   }
+});
+
+test('the IPC edge keeps a malformed request a protocol/bad-request', async () => {
+  const result = await asResult(() =>
+    uninstallUserPluginRequest(
+      {},
+      {
+        parse: pluginIdFromRequest,
+        run: uninstallUserPluginRuntime,
+        sources: {},
+        uninstall: async () => [],
+      },
+    ),
+  );
+
+  assert.deepEqual(result, {
+    ok: false,
+    code: 'protocol/bad-request',
+    message: 'a plugin id is required',
+  });
+  assert.equal('data' in result, false, 'the parser carries no error data');
 });

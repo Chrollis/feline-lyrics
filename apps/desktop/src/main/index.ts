@@ -71,6 +71,7 @@ import { installPluginDirectory } from './plugin-install.js';
 import { removePluginFiles } from './plugin-uninstall.js';
 import { uninstallUserPlugin as uninstallUserPluginRuntime } from './plugin-uninstall-runtime.js';
 import { uninstallUserPluginRequest as uninstallUserPluginRequestAdapter } from './plugin-uninstall-adapter.js';
+import { createUninstallSources } from './plugin-uninstall-sources.js';
 import { createQuitController } from './quit.js';
 import { parseSelfTestArgs, runPackagedKoffiSmoke } from './self-test.js';
 
@@ -648,23 +649,19 @@ async function uninstallUserPluginRequest(
   return uninstallUserPluginRequestAdapter(request, {
     parse: pluginIdFromRequest,
     run: uninstallUserPluginRuntime,
-    sources: {
+    sources: createUninstallSources({
+      hostPaths,
+      removePluginFiles,
+      hosts: () => pluginHosts,
+      discovered: () => discoveredPlugins,
+      setDiscovered: (next) => {
+        discoveredPlugins = next;
+      },
       find: findUserManifest,
-      removeFiles: (target) => removePluginFiles(target, hostPaths()),
       removeBackend: removeUserBackend,
-      removeHost: (target) => {
-        if (pluginHosts !== null) {
-          pluginHosts.remove(target);
-        }
-      },
-      forgetDiscovered: (target) => {
-        discoveredPlugins = discoveredPlugins.filter(
-          (plugin) => !(plugin.root === 'user' && plugin.manifest.id === target),
-        );
-      },
       jobIds: jobPluginIds,
       list: listPlugins,
-    },
+    }),
     uninstall: (id, run) => userPlugins.uninstall(id, run),
   });
 }
