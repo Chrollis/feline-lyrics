@@ -4,9 +4,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
+import { MAX_PAYLOAD_BYTES } from '@felyrics/plugin-api';
 import { ToolchainError } from '@felyrics/toolchain';
 
-import { BackendError, startService } from '../dist/index.js';
+import { BackendError, MAX_LINE_CHARS, startService } from '../dist/index.js';
 
 // A fake backend: it answers like the felyrics backend, and can misbehave on
 // request. `中` is data here, not an identifier.
@@ -443,6 +444,10 @@ test('refuses a result over the payload bound', async () => {
     assert.ok(error instanceof BackendError);
     assert.equal(error.code, 'protocol/oversize');
   });
+});
+
+test('keeps the line bound above the payload bound', () => {
+  assert.ok(MAX_LINE_CHARS >= MAX_PAYLOAD_BYTES + 64 * 1024);
 });
 
 test('refuses to invent a backend code out of a malformed error', async () => {

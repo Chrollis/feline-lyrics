@@ -218,7 +218,6 @@ export function startService(options: ServiceOptions): ServiceClient {
     }
   }
 
-
   // One decoder per stream: a decoder holds the bytes of a half-received
   // character, so sharing it would let a partial stderr write swallow the head
   // of the next stdout line.
@@ -711,3 +710,10 @@ export function startService(options: ServiceOptions): ServiceClient {
     },
   };
 }
+
+export {
+  BackendError,
+  MAX_LINE_CHARS,
+  PROTOCOL_VERSION,
+  type ServiceMessage,
+} from '@felyrics/backend-protocol';

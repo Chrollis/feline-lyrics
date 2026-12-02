@@ -82,7 +82,7 @@ export {
   type ServiceJob,
   type ServiceOptions,
   type ServiceRequestOptions,
-} from './protocol.js';
+} from '@felyrics/backend-client';
 export {
   isUtilityProtocolVersion,
   UTILITY_PROTOCOL_VERSION,

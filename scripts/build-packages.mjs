@@ -9,6 +9,7 @@ const packages = [
   '@felyrics/plugin-api',
   '@felyrics/plugin-manifest',
   '@felyrics/backend-protocol',
+  '@felyrics/backend-client',
   '@felyrics/host',
   '@felyrics/media',
 ];
