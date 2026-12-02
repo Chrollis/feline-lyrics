@@ -36,13 +36,24 @@ test('a builtin plugin offers no actions', () => {
   });
 });
 
-test('a failed row offers no actions even when it names a directory', () => {
+test('a failed discovery row offers no actions even when it names a directory', () => {
   assert.deepEqual(
     pluginActions(row({ state: 'FAILED', uninstallable: false })),
     {
       canEnable: false,
       canDisable: false,
       canUninstall: false,
+    },
+  );
+});
+
+test('a failed live user row can still be uninstalled', () => {
+  assert.deepEqual(
+    pluginActions(row({ state: 'FAILED', uninstallable: true })),
+    {
+      canEnable: false,
+      canDisable: false,
+      canUninstall: true,
     },
   );
 });

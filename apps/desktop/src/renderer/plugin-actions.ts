@@ -19,8 +19,10 @@ export type PluginActionRow = Pick<
  * A failed row has no host handle behind it, so it offers nothing: its message
  * already says why. A builtin row is enabled by the app at startup and can
  * never be uninstalled, so it offers nothing either. A live user row offers
- * Disable while it is active and Enable otherwise; Uninstall follows the flag
- * the main process computed, never the row's own state.
+ * Disable while it is active and Enable otherwise. Uninstall is a main-process
+ * fact (`uninstallable`): a discovery failure has no package and clears it,
+ * while a live user plugin keeps it even after a load failure, where removing
+ * the broken install is the useful action.
  */
 export function pluginActions(plugin: PluginActionRow): PluginActions {
   const failed = plugin.state === 'FAILED';
@@ -30,6 +32,6 @@ export function pluginActions(plugin: PluginActionRow): PluginActions {
   return {
     canEnable: !failed && !builtin && !canDisable,
     canDisable,
-    canUninstall: plugin.uninstallable && !failed,
+    canUninstall: plugin.uninstallable,
   };
 }
