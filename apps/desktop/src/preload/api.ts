@@ -11,6 +11,8 @@
  * a plugin's method types.
  */
 
+import type { PluginState } from '@felyrics/plugin-lifecycle';
+
 /** What a handler returns. A rejection would reach the renderer as a plain string. */
 export type IpcResult<T> =
   | { readonly ok: true; readonly value: T }
@@ -45,13 +47,14 @@ export interface PluginDockView {
 }
 
 /**
- * One plugin as the host reports it. `state` is the lifecycle state
- * (`PENDING`/`LOADING`/`ACTIVE`/`FAILED`/`UNLOADING`/`DISPOSED`); `methods` are
- * public names, `<id>/<short>`, so the renderer never assembles one.
+ * One plugin as the host reports it. `state` is the lifecycle state from
+ * `@felyrics/plugin-lifecycle` (`PENDING`/`LOADING`/`ACTIVE`/`FAILED`/
+ * `UNLOADING`/`DISPOSED`); `methods` are public names, `<id>/<short>`, so the
+ * renderer never assembles one.
  */
 export interface PluginSummary {
   readonly id: string;
-  readonly state: string;
+  readonly state: PluginState;
   readonly methods: readonly string[];
   /** Stage views this plugin contributes; empty when it declares none. */
   readonly stageViews: readonly PluginStageView[];
