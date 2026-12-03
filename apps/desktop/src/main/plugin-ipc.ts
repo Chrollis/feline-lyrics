@@ -1,4 +1,5 @@
-import { BackendError, ManifestError } from '@felyrics/host';
+import { BackendError } from '@felyrics/backend-protocol';
+import { ManifestError } from '@felyrics/plugin-manifest';
 import { ToolchainError } from '@felyrics/toolchain';
 
 import type { IpcResult } from '../preload/api.js';

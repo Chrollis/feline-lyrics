@@ -1,7 +1,7 @@
 import { rm } from 'node:fs/promises';
 import { isAbsolute, relative, resolve } from 'node:path';
 
-import { BackendError } from '@felyrics/host';
+import { BackendError } from '@felyrics/backend-protocol';
 
 import type { HostPaths } from './host-paths.js';
 

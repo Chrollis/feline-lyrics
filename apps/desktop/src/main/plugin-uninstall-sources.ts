@@ -1,4 +1,5 @@
-import type { DiscoveredPlugin, PluginManifest } from '@felyrics/host';
+import type { DiscoveredPlugin } from '@felyrics/plugin-discovery';
+import type { PluginManifest } from '@felyrics/plugin-manifest';
 import type { PluginHosts } from '@felyrics/plugin-lifecycle';
 
 import type { PluginSummary } from '../preload/api.js';

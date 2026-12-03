@@ -2,11 +2,8 @@ import { cp, mkdir, rename, rm, stat } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 
-import {
-  BackendError,
-  loadManifest,
-  type PluginManifest,
-} from '@felyrics/host';
+import { BackendError } from '@felyrics/backend-protocol';
+import { loadManifest, type PluginManifest } from '@felyrics/plugin-manifest';
 
 export interface InstallDeps {
   readonly load?: typeof loadManifest;

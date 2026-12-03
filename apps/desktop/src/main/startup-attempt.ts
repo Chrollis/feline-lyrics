@@ -1,4 +1,4 @@
-import { BackendError } from '@felyrics/host';
+import { BackendError } from '@felyrics/backend-protocol';
 
 /**
  * One startup run and the signal that can stop it. `work` is the original

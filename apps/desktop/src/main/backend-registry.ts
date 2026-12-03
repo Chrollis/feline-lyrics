@@ -1,4 +1,4 @@
-import { BackendError } from '@felyrics/host';
+import { BackendError } from '@felyrics/backend-protocol';
 
 import type { HostPaths } from './host-paths.js';
 

@@ -1,10 +1,10 @@
 import {
-  BackendError,
   startService,
   type ServiceClient,
   type ServiceJob,
   type ServiceOptions,
-} from '@felyrics/host';
+} from '@felyrics/backend-client';
+import { BackendError } from '@felyrics/backend-protocol';
 
 /**
  * One backend process for the builtin plugins, and one for each user plugin.

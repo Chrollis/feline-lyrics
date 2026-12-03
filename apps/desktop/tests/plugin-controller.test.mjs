@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { loadManifest } from '@felyrics/host';
+import { loadManifest } from '@felyrics/plugin-manifest';
 
 import { UserPluginController } from '../src/main/plugin-enable.ts';
 

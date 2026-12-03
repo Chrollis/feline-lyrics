@@ -3,12 +3,12 @@ import type { OpenDialogOptions } from 'electron';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 
+import { BackendError } from '@felyrics/backend-protocol';
+import type { PluginManifest } from '@felyrics/plugin-manifest';
 import {
-  BackendError,
   createUtilityChannel,
-  type PluginManifest,
   type PluginTransport,
-} from '@felyrics/host';
+} from '@felyrics/plugin-transport';
 import {
   discoverPlugins,
   type DiscoveredPlugin,

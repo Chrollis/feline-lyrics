@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { BackendError } from '@felyrics/host';
+import { BackendError } from '@felyrics/backend-protocol';
 import { ToolchainError } from '@felyrics/toolchain';
 
 import {

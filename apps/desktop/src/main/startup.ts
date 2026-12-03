@@ -1,7 +1,8 @@
 import { mkdir, appendFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import { BackendError, ManifestError } from '@felyrics/host';
+import { BackendError } from '@felyrics/backend-protocol';
+import { ManifestError } from '@felyrics/plugin-manifest';
 import {
   backendPaths,
   doctor,

@@ -5,7 +5,8 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 
-import { PluginHosts, servePlugin } from '@felyrics/host';
+import { PluginHosts } from '@felyrics/plugin-lifecycle';
+import { servePlugin } from '@felyrics/plugin-runner';
 
 import { BackendPool } from '../src/main/backend-pool.ts';
 import { installPickedPlugin } from '../src/main/plugin-install-runtime.ts';

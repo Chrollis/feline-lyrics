@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { test } from 'node:test';
 
-import { startService } from '@felyrics/host';
+import { startService } from '@felyrics/backend-client';
 
 import { createProcessJob } from '../src/main/process-job.ts';
 

@@ -2,7 +2,7 @@
 // protocol over Node's own IPC. It exists so the host side can be exercised
 // against a real child process, without Electron.
 
-import { servePlugin } from '@felyrics/host';
+import { servePlugin } from '@felyrics/plugin-runner';
 
 const transport = {
   send: (event) => {
