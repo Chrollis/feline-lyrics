@@ -1,9 +1,9 @@
 import type {
   DiscoveredPlugin,
   HostPaths,
-  PluginHosts,
   PluginManifest,
 } from '@felyrics/host';
+import type { PluginHosts } from '@felyrics/plugin-lifecycle';
 
 import type { PluginSummary } from '../preload/api.js';
 import type { UninstallRuntimeSources } from './plugin-uninstall-adapter.js';

@@ -6,7 +6,6 @@ import { join } from 'node:path';
 import {
   BackendError,
   createUtilityChannel,
-  PluginHosts,
   type PluginManifest,
   type PluginTransport,
 } from '@felyrics/host';
@@ -15,6 +14,7 @@ import {
   type DiscoveredPlugin,
   type DiscoveryIssue,
 } from '@felyrics/plugin-discovery';
+import { PluginHosts } from '@felyrics/plugin-lifecycle';
 import {
   asResult,
   parsePluginCall,
