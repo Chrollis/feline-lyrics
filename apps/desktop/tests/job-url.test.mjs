@@ -2,13 +2,13 @@ import assert from 'node:assert/strict';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 
+import { isPluginId, PLUGIN_ID } from '@felyrics/plugin-api';
+
 import {
-  isPluginId,
   JOB_ID,
   JOB_ORIGIN,
-  PLUGIN_ID,
   resolveJobFile,
-} from '../dist/index.js';
+} from '../src/main/job-url.ts';
 
 const jobsRoot = join(resolve('.'), 'cache', 'jobs');
 const plugin = 'felyrics.media';
