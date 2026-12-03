@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 
-import { resolveHostPaths } from '../dist/index.js';
+import { resolveHostPaths } from '../src/main/host-paths.ts';
 
 function devInputs() {
   return {

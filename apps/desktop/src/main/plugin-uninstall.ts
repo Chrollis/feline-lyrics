@@ -1,6 +1,9 @@
 import { rm } from 'node:fs/promises';
 import { isAbsolute, relative, resolve } from 'node:path';
-import { BackendError, type HostPaths } from '@felyrics/host';
+
+import { BackendError } from '@felyrics/host';
+
+import type { HostPaths } from './host-paths.js';
 
 /**
  * Removing a user plugin has three pieces on disk: the Python environment

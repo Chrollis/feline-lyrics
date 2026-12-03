@@ -34,7 +34,6 @@
     "@felyrics/plugin-lifecycle": "*",
     "@felyrics/plugin-manifest": "*",
     "@felyrics/plugin-runner": "*",
-    "@felyrics/plugin-transport": "*",
-    "@felyrics/toolchain": "*"
+    "@felyrics/plugin-transport": "*"
   }
 }

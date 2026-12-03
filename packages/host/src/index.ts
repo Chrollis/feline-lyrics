@@ -41,12 +41,6 @@ export {
   type PluginSummary,
 } from '@felyrics/plugin-lifecycle';
 export {
-  resolveHostPaths,
-  type HostPathInputs,
-  type HostPathOverrides,
-  type HostPaths,
-} from './paths.js';
-export {
   servePlugin,
   type ServePluginOptions,
 } from '@felyrics/plugin-runner';

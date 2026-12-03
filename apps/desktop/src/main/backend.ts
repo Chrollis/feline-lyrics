@@ -2,12 +2,6 @@ import { app } from 'electron';
 import { join, resolve } from 'node:path';
 
 import {
-  resolveHostPaths,
-  type HostPathInputs,
-  type HostPaths,
-} from '@felyrics/host';
-
-import {
   assertWritableRoots,
   backendPaths,
   defaultSettings,
@@ -25,6 +19,11 @@ import {
   type BackendPlugins,
   type BackendService,
 } from './backend-registry.js';
+import {
+  resolveHostPaths,
+  type HostPathInputs,
+  type HostPaths,
+} from './host-paths.js';
 import { createProcessJob } from './process-job.js';
 
 /** The resolved layout, replaced after every settings load. */
