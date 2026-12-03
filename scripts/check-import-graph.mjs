@@ -1,7 +1,12 @@
 // Walk the utility process bundle and refuse to ship a control-plane or native
-// dependency into it. Every file in the static graph of out/main/utility.js is
-// checked for markers; every main-process bundle is also checked for a bare
-// @felyrics/ import, which would mean a workspace package was left external.
+// dependency into it. Every file in the load-time graph of out/main/utility.js
+// (static imports and literal dynamic imports) is checked for markers; computed
+// dynamic imports are deliberately not followed. Every main-process bundle is
+// also checked for a bare @felyrics/ import, which would mean a workspace
+// package was left external.
+//
+// Markers are checked on comment-stripped code: a marker in a comment is not a
+// dependency, and a marker in a string still fails closed.
 //
 // Run after `npm.cmd run build`.
 
@@ -94,13 +99,16 @@ function capture(text, pattern) {
   return [...text.matchAll(pattern)].map((match) => match[1]);
 }
 
-/** Specifiers the bundler follows at load time, not dynamic imports. */
-function staticSpecifiers(text) {
-  const code = stripComments(text);
-
+/**
+ * Specifiers that load code into the utility process: static imports and
+ * literal dynamic imports. Computed dynamic imports stay unmatched and are
+ * skipped. Expects comment-stripped code.
+ */
+function loadTimeSpecifiers(code) {
   return [
     ...capture(code, FROM_SPECIFIER),
     ...capture(code, SIDE_EFFECT_IMPORT),
+    ...capture(code, DYNAMIC_IMPORT),
   ];
 }
 
@@ -173,13 +181,15 @@ function walkUtilityGraph(entry) {
       continue;
     }
 
+    const code = stripComments(text);
+
     for (const marker of MARKERS) {
-      if (new RegExp(`\\b${marker}\\b`).test(text)) {
+      if (new RegExp(`\\b${marker}\\b`).test(code)) {
         failures.push(`${relative}: marker ${marker}`);
       }
     }
 
-    for (const specifier of staticSpecifiers(text)) {
+    for (const specifier of loadTimeSpecifiers(code)) {
       if (!isRelative(specifier)) {
         continue;
       }
