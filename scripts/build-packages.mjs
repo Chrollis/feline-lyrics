@@ -14,7 +14,6 @@ const packages = [
   '@felyrics/backend-client',
   '@felyrics/plugin-runner',
   '@felyrics/plugin-lifecycle',
-  '@felyrics/host',
   '@felyrics/media',
 ];
 
