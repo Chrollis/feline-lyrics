@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { isAbsolute, join, resolve } from 'node:path';
 
-import { PLUGIN_API } from '@felyrics/plugin-api';
+import { isPluginId, PLUGIN_API } from '@felyrics/plugin-api';
 
 /**
  * The plugin manifest, validated before a line of plugin code runs.
@@ -427,7 +427,15 @@ function deriveId(
       issue(issues, 'publisher', 'a scoped name must not declare publisher');
     }
 
-    return `${scope}.${short}`;
+    const id = `${scope}.${short}`;
+
+    if (!isPluginId(id)) {
+      issue(issues, 'name', 'must form a canonical plugin id');
+
+      return null;
+    }
+
+    return id;
   }
 
   if (!SHORT.test(name)) {
@@ -454,7 +462,15 @@ function deriveId(
     return null;
   }
 
-  return `${publisher}.${name}`;
+  const id = `${publisher}.${name}`;
+
+  if (!isPluginId(id)) {
+    issue(issues, 'name', 'must form a canonical plugin id');
+
+    return null;
+  }
+
+  return id;
 }
 
 function satisfiesEngine(spec: string, version: string): boolean {

@@ -4,6 +4,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 
+import { isPluginId } from '@felyrics/plugin-api';
+
 import { loadManifest, ManifestError } from '../dist/index.js';
 
 const BASE = {
@@ -96,6 +98,7 @@ test('a scoped name derives the id and every declared field', async () => {
   const manifest = await loadManifest(await fixture(copy(BASE)));
 
   assert.equal(manifest.id, 'felyrics.echo');
+  assert.equal(isPluginId(manifest.id), true);
   assert.equal(manifest.api, 1);
   assert.deepEqual(manifest.python, {
     module: 'echo_plugin',
