@@ -710,10 +710,3 @@ export function startService(options: ServiceOptions): ServiceClient {
     },
   };
 }
-
-export {
-  BackendError,
-  MAX_LINE_CHARS,
-  PROTOCOL_VERSION,
-  type ServiceMessage,
-} from '@felyrics/backend-protocol';

@@ -4,10 +4,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
+import { BackendError, MAX_LINE_CHARS } from '@felyrics/backend-protocol';
 import { MAX_PAYLOAD_BYTES } from '@felyrics/plugin-api';
 import { ToolchainError } from '@felyrics/toolchain';
 
-import { BackendError, MAX_LINE_CHARS, startService } from '../dist/index.js';
+import { startService } from '../dist/index.js';
 
 // A fake backend: it answers like the felyrics backend, and can misbehave on
 // request. `中` is data here, not an identifier.
