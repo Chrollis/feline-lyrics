@@ -1,13 +1,19 @@
+// Merged from the view-shell, view-navigation, stage, dock and view-actions
+// tests during the cleanup/trim trim: one file for the shell's pure surface.
+
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
+import { closeDockView, emptyDockStates, reconcileDockStates } from '../src/renderer/dock.ts';
+import { nextActive } from '../src/renderer/stage.ts';
+import { resolveViewAction } from '../src/renderer/view-actions.ts';
 import {
   activateShellView,
   applyListRefresh,
   applyViewAction,
   emptyShellState,
   findShellView,
-  markViewFailed,
+  shellNavigation,
 } from '../src/renderer/view-shell.ts';
 
 const PLUGIN_ID = 'felyrics.media';
@@ -16,7 +22,12 @@ const SECOND = `${PLUGIN_ID}/second`;
 const INSPECTOR = `${PLUGIN_ID}/inspector`;
 const TOOLS = `${PLUGIN_ID}/tools`;
 const METHODS = [`${PLUGIN_ID}/probe`];
-const PLAYER_VIEW = { id: PLAYER, title: 'Player', entry: 'ui/player.html' };
+const PLAYER_VIEW = {
+  id: PLAYER,
+  title: 'Player',
+  entry: 'ui/player.html',
+  defaultLocation: 'left',
+};
 const SECOND_VIEW = { id: SECOND, title: 'Second', entry: 'ui/second.html' };
 const INSPECTOR_VIEW = {
   id: INSPECTOR,
@@ -46,39 +57,9 @@ function listed(row = plugin()) {
   return applyListRefresh(emptyShellState(), [row]);
 }
 
-test('a collected list opens the first stage view', () => {
-  const state = listed();
-
-  assert.deepEqual(state.stage, { open: [PLAYER], activeId: PLAYER });
-  assert.deepEqual(state.failedViews, []);
-  assert.deepEqual(state.reloads, {});
-});
-
-test('opening then focusing a view sees it open', () => {
-  let state = listed();
-
-  const opened = applyViewAction(state, PLUGIN_ID, {
-    capability: 'view.open',
-    view: 'second',
-  });
-
-  assert.equal(opened.plan.ok, true);
-  assert.equal(opened.plan.action, 'open');
-  assert.deepEqual(opened.plan.result, { viewId: SECOND });
-  state = opened.state;
-  assert.deepEqual(state.stage.open, [PLAYER, SECOND]);
-  assert.equal(state.stage.activeId, SECOND);
-
-  const focused = applyViewAction(state, PLUGIN_ID, {
-    capability: 'view.focus',
-    view: 'second',
-  });
-
-  assert.equal(focused.plan.ok, true);
-  assert.equal(focused.plan.action, 'focus');
-  assert.deepEqual(focused.plan.result, {});
-  assert.equal(focused.state.stage.activeId, SECOND);
-});
+function navigate(state, request) {
+  return shellNavigation.navigate(state, PLUGIN_ID, request);
+}
 
 test('focusing a closed view is refused and keeps a valid active tab', () => {
   let state = listed();
@@ -105,125 +86,6 @@ test('focusing a closed view is refused and keeps a valid active tab', () => {
   assert.equal(focused.state, state);
   assert.equal(focused.state.stage.activeId, PLAYER);
   assert.ok(focused.state.stage.open.includes(focused.state.stage.activeId));
-});
-
-test('a failed view remounts once when it is opened again', () => {
-  let state = listed();
-
-  state = markViewFailed(state, PLAYER);
-  assert.deepEqual(state.failedViews, [PLAYER]);
-
-  const opened = applyViewAction(state, PLUGIN_ID, {
-    capability: 'view.open',
-    view: 'player',
-  });
-
-  assert.equal(opened.plan.ok, true);
-  assert.deepEqual(opened.state.failedViews, []);
-  assert.equal(opened.state.reloads[PLAYER], 1);
-  assert.equal(opened.state.stage.activeId, PLAYER);
-
-  const again = applyViewAction(opened.state, PLUGIN_ID, {
-    capability: 'view.open',
-    view: 'player',
-  });
-
-  assert.equal(again.plan.ok, true);
-  assert.equal(again.state.reloads[PLAYER], 1);
-});
-
-test('focusing a healthy view succeeds without changing the tabs', () => {
-  const state = listed();
-
-  const focused = applyViewAction(state, PLUGIN_ID, {
-    capability: 'view.focus',
-    view: 'player',
-  });
-
-  assert.equal(focused.plan.ok, true);
-  assert.deepEqual(focused.plan.result, {});
-  assert.deepEqual(focused.state, state);
-});
-
-test('closing an already closed view is idempotent', () => {
-  let state = listed();
-
-  state = applyViewAction(state, PLUGIN_ID, {
-    capability: 'view.close',
-    view: 'player',
-  }).state;
-  assert.deepEqual(state.stage, { open: [], activeId: null });
-
-  const again = applyViewAction(state, PLUGIN_ID, {
-    capability: 'view.close',
-    view: 'player',
-  });
-
-  assert.equal(again.plan.ok, true);
-  assert.equal(again.plan.action, 'close');
-  assert.deepEqual(again.plan.result, {});
-  assert.deepEqual(again.state, state);
-});
-
-test('a closed view reopens in the stage', () => {
-  let state = listed();
-
-  state = applyViewAction(state, PLUGIN_ID, {
-    capability: 'view.close',
-    view: 'player',
-  }).state;
-
-  const opened = applyViewAction(state, PLUGIN_ID, {
-    capability: 'view.open',
-    view: 'player',
-  });
-
-  assert.equal(opened.plan.ok, true);
-  assert.deepEqual(opened.state.stage, { open: [PLAYER], activeId: PLAYER });
-});
-
-test('dock views open, focus and close in their own dock', () => {
-  let state = listed();
-
-  const opened = applyViewAction(state, PLUGIN_ID, {
-    capability: 'view.open',
-    view: 'inspector',
-  });
-
-  assert.equal(opened.plan.ok, true);
-  assert.deepEqual(opened.state.docks.right, {
-    open: [INSPECTOR],
-    activeId: INSPECTOR,
-  });
-  assert.deepEqual(opened.state.stage, state.stage);
-
-  state = opened.state;
-  state = markViewFailed(state, INSPECTOR);
-
-  const refused = applyViewAction(state, PLUGIN_ID, {
-    capability: 'view.focus',
-    view: 'inspector',
-  });
-
-  assert.equal(refused.plan.ok, false);
-  assert.deepEqual(refused.plan.data, { reason: 'not-open' });
-
-  const reopened = applyViewAction(state, PLUGIN_ID, {
-    capability: 'view.open',
-    view: 'inspector',
-  });
-
-  assert.equal(reopened.plan.ok, true);
-  assert.deepEqual(reopened.state.failedViews, []);
-  assert.deepEqual(reopened.state.docks.right.open, [INSPECTOR]);
-
-  const closed = applyViewAction(reopened.state, PLUGIN_ID, {
-    capability: 'view.close',
-    view: 'inspector',
-  });
-
-  assert.equal(closed.plan.ok, true);
-  assert.deepEqual(closed.state.docks.right, { open: [], activeId: null });
 });
 
 test('a plugin that is not ACTIVE refuses view actions first', () => {
@@ -258,42 +120,39 @@ test('the UI can find the plugin that owns a global view id', () => {
   assert.equal(findShellView(state, 'other.plugin/player'), null);
 });
 
-test('a failed stage tab activates again without clearing its failure', () => {
+test('a failed stage tab activates the placeholder instead of view.focus', () => {
   let state = listed();
 
-  state = markViewFailed(state, PLAYER);
-  state = applyViewAction(state, PLUGIN_ID, {
-    capability: 'view.open',
-    view: 'second',
-  }).state;
+  state = navigate(state, { capability: 'view.open', view: 'second' }).state;
+  state = shellNavigation.fail(state, PLAYER);
+  assert.deepEqual(state.failedViews, [PLAYER]);
 
-  assert.equal(state.stage.activeId, SECOND);
-
-  const activated = activateShellView(state, PLAYER);
+  const activated = shellNavigation.activate(state, PLAYER);
 
   assert.equal(activated.stage.activeId, PLAYER);
+  assert.deepEqual(activated.stage.open, [PLAYER, SECOND]);
   assert.deepEqual(activated.failedViews, [PLAYER]);
   assert.deepEqual(activated.reloads, {});
+
+  // The protocol path still refuses a failed view; activation must not use it.
+  const focused = navigate(state, { capability: 'view.focus', view: 'player' });
+  assert.equal(focused.plan.ok, false);
+  assert.deepEqual(focused.plan.data, { reason: 'not-open' });
+  assert.equal(focused.state, state);
 });
 
-test('a failed dock tab activates again without clearing its failure', () => {
+test('a failed dock tab activates the placeholder', () => {
   let state = listed();
 
-  state = applyViewAction(state, PLUGIN_ID, {
-    capability: 'view.open',
-    view: 'inspector',
-  }).state;
-  state = applyViewAction(state, PLUGIN_ID, {
-    capability: 'view.open',
-    view: 'tools',
-  }).state;
-  state = markViewFailed(state, INSPECTOR);
-
+  state = navigate(state, { capability: 'view.open', view: 'inspector' }).state;
+  state = navigate(state, { capability: 'view.open', view: 'tools' }).state;
   assert.equal(state.docks.right.activeId, TOOLS);
 
-  const activated = activateShellView(state, INSPECTOR);
+  state = shellNavigation.fail(state, INSPECTOR);
+  const activated = shellNavigation.activate(state, INSPECTOR);
 
   assert.equal(activated.docks.right.activeId, INSPECTOR);
+  assert.deepEqual(activated.docks.right.open, [INSPECTOR, TOOLS]);
   assert.deepEqual(activated.failedViews, [INSPECTOR]);
   assert.deepEqual(activated.reloads, {});
 });
@@ -306,120 +165,159 @@ test('activation is a no-op for unknown, closed or already active views', () => 
   assert.equal(activateShellView(state, PLAYER), state);
 });
 
-test('closing a failed view clears its failure', () => {
+test('a failure is recorded and reopening remounts with the next reload key', () => {
   let state = listed();
+  assert.equal(shellNavigation.reloadKey(state.reloads, PLAYER), `${PLAYER}:0`);
 
-  state = markViewFailed(state, PLAYER);
+  state = shellNavigation.fail(state, PLAYER);
+  state = shellNavigation.fail(state, PLAYER);
+  assert.deepEqual(state.failedViews, [PLAYER]);
 
-  const closed = applyViewAction(state, PLUGIN_ID, {
-    capability: 'view.close',
-    view: 'player',
-  });
+  const reopened = shellNavigation.run(state, PLAYER, 'view.open');
 
-  assert.equal(closed.plan.ok, true);
-  assert.deepEqual(closed.state.failedViews, []);
-  assert.deepEqual(closed.state.stage.open, []);
-});
-
-test('closing a failed dock view clears its failure', () => {
-  let state = listed();
-
-  state = applyViewAction(state, PLUGIN_ID, {
-    capability: 'view.open',
-    view: 'inspector',
-  }).state;
-  state = markViewFailed(state, INSPECTOR);
-
-  const closed = applyViewAction(state, PLUGIN_ID, {
-    capability: 'view.close',
-    view: 'inspector',
-  });
-
-  assert.equal(closed.plan.ok, true);
-  assert.deepEqual(closed.state.failedViews, []);
-  assert.deepEqual(closed.state.docks.right, { open: [], activeId: null });
-});
-
-test('a healthy dock tab focuses without remounting', () => {
-  let state = listed();
-
-  state = applyViewAction(state, PLUGIN_ID, {
-    capability: 'view.open',
-    view: 'inspector',
-  }).state;
-  state = applyViewAction(state, PLUGIN_ID, {
-    capability: 'view.open',
-    view: 'tools',
-  }).state;
-
-  const focused = applyViewAction(state, PLUGIN_ID, {
-    capability: 'view.focus',
-    view: 'inspector',
-  });
-
-  assert.equal(focused.plan.ok, true);
-  assert.deepEqual(focused.plan.result, {});
-  assert.equal(focused.state.docks.right.activeId, INSPECTOR);
-  assert.deepEqual(focused.state.failedViews, []);
-  assert.deepEqual(focused.state.reloads, {});
-});
-
-test('closing the active dock tab shows its neighbour', () => {
-  let state = listed();
-
-  state = applyViewAction(state, PLUGIN_ID, {
-    capability: 'view.open',
-    view: 'inspector',
-  }).state;
-  state = applyViewAction(state, PLUGIN_ID, {
-    capability: 'view.open',
-    view: 'tools',
-  }).state;
-
-  const closed = applyViewAction(state, PLUGIN_ID, {
-    capability: 'view.close',
-    view: 'tools',
-  });
-
-  assert.equal(closed.plan.ok, true);
-  assert.deepEqual(closed.state.docks.right, {
-    open: [INSPECTOR],
-    activeId: INSPECTOR,
-  });
-});
-
-test('reopening a failed dock view remounts it once', () => {
-  let state = listed();
-
-  state = applyViewAction(state, PLUGIN_ID, {
-    capability: 'view.open',
-    view: 'inspector',
-  }).state;
-  state = markViewFailed(state, INSPECTOR);
-
-  const reopened = applyViewAction(state, PLUGIN_ID, {
-    capability: 'view.open',
-    view: 'inspector',
-  });
-
-  assert.equal(reopened.plan.ok, true);
+  assert.equal(reopened.notice, '');
   assert.deepEqual(reopened.state.failedViews, []);
-  assert.equal(reopened.state.reloads[INSPECTOR], 1);
-  assert.equal(reopened.state.docks.right.activeId, INSPECTOR);
+  assert.equal(reopened.state.reloads[PLAYER], 1);
+  assert.equal(
+    shellNavigation.reloadKey(reopened.state.reloads, PLAYER),
+    `${PLAYER}:1`,
+  );
 });
 
-test('a list refresh drops failures for views it no longer offers', () => {
+test('closing a failed view clears the failure without another remount', () => {
+  let state = listed();
+  state = shellNavigation.fail(state, PLAYER);
+  assert.equal(shellNavigation.reloadKey(state.reloads, PLAYER), `${PLAYER}:0`);
+
+  const closed = shellNavigation.run(state, PLAYER, 'view.close');
+
+  assert.equal(closed.notice, '');
+  assert.deepEqual(closed.state.failedViews, []);
+  assert.deepEqual(closed.state.reloads, {});
+  assert.deepEqual(closed.state.stage, { open: [], activeId: null });
+});
+
+test('a list refresh clears an unavailable failed view without remounting it', () => {
   let state = listed();
 
-  state = markViewFailed(state, PLAYER);
-  state = markViewFailed(state, INSPECTOR);
+  state = navigate(state, { capability: 'view.open', view: 'inspector' }).state;
+  state = shellNavigation.fail(state, INSPECTOR);
+  assert.deepEqual(state.docks.right.open, [INSPECTOR]);
+  assert.deepEqual(state.failedViews, [INSPECTOR]);
 
-  const refreshed = applyListRefresh(state, [
-    plugin({ stageViews: [SECOND_VIEW], dockViews: [] }),
-  ]);
+  const refreshed = shellNavigation.refresh(state, {
+    ok: true,
+    value: [plugin({ dockViews: [] })],
+  });
 
-  assert.deepEqual(refreshed.failedViews, []);
-  assert.deepEqual(refreshed.reloads, {});
-  assert.deepEqual(refreshed.stage, { open: [SECOND], activeId: SECOND });
-  assert.deepEqual(refreshed.docks.right, { open: [], activeId: null });
+  assert.equal(refreshed.notice, '');
+  assert.deepEqual(refreshed.state.failedViews, []);
+  assert.deepEqual(refreshed.state.reloads, {});
+  assert.deepEqual(refreshed.state.docks.right.open, []);
+});
+
+test('a failed list answer keeps the state and shows its code and message', () => {
+  const state = listed();
+
+  const failed = shellNavigation.refresh(state, {
+    ok: false,
+    code: 'core/internal',
+    message: 'Could not list plugins.',
+  });
+
+  assert.equal(failed.state, state);
+  assert.equal(failed.notice, 'core/internal: Could not list plugins.');
+});
+
+test('a view the last list no longer offers only sets the notice', () => {
+  const state = listed();
+
+  const missing = shellNavigation.run(
+    state,
+    `${PLUGIN_ID}/missing`,
+    'view.open',
+  );
+
+  assert.equal(missing.state, state);
+  assert.equal(missing.notice, 'The view is no longer available.');
+});
+
+test('a rejected action returns its code and message as the notice', () => {
+  const state = listed(plugin({ state: 'FAILED' }));
+
+  const rejected = shellNavigation.run(state, PLAYER, 'view.open');
+
+  assert.equal(rejected.state, state);
+  assert.equal(
+    rejected.notice,
+    'core/not-ready: The plugin is FAILED, not ACTIVE.',
+  );
+});
+
+test('an unknown or foreign short id answers reason unknown-view', () => {
+  const context = {
+    stage: { open: [], activeId: null },
+    docks: {
+      left: { open: [], activeId: null },
+      right: { open: [], activeId: null },
+      bottom: { open: [], activeId: null },
+    },
+    failed: [],
+  };
+
+  for (const view of ['other', 'felyrics.other/player', PLAYER, '']) {
+    const plan = resolveViewAction(plugin(), context, {
+      capability: 'view.open',
+      view,
+    });
+
+    assert.equal(plan.ok, false);
+    assert.equal(plan.code, 'protocol/bad-request');
+    assert.deepEqual(plan.data, { reason: 'unknown-view' });
+    assert.match(plan.message, /has no visible view named/);
+  }
+});
+
+test('nextActive picks the tab that took the slot or the first tab', () => {
+  const open = [PLAYER, SECOND, INSPECTOR];
+
+  assert.equal(nextActive(open, SECOND), INSPECTOR);
+  assert.equal(nextActive(open, `${PLUGIN_ID}/unknown`), PLAYER);
+});
+
+test('reconcileDockStates repairs a stale active id and drops stale tabs', () => {
+  const states = {
+    left: {
+      open: [`${PLUGIN_ID}/gone`, PLAYER],
+      activeId: PLAYER,
+    },
+    right: {
+      open: [INSPECTOR],
+      activeId: `${PLUGIN_ID}/stale`,
+    },
+    bottom: { open: [], activeId: null },
+  };
+  const available = [
+    { ...INSPECTOR_VIEW, pluginId: PLUGIN_ID, methods: METHODS },
+    { ...TOOLS_VIEW, pluginId: PLUGIN_ID, methods: METHODS },
+    { ...PLAYER_VIEW, pluginId: PLUGIN_ID, methods: METHODS },
+  ];
+
+  assert.deepEqual(reconcileDockStates(states, available), {
+    left: { open: [PLAYER], activeId: PLAYER },
+    right: { open: [INSPECTOR], activeId: INSPECTOR },
+    bottom: { open: [], activeId: null },
+  });
+});
+
+test('closeDockView ignores an unknown id', () => {
+  const states = {
+    ...emptyDockStates(),
+    left: {
+      open: [PLAYER, SECOND],
+      activeId: PLAYER,
+    },
+  };
+
+  assert.equal(closeDockView(states, 'left', `${PLUGIN_ID}/unknown`), states);
 });

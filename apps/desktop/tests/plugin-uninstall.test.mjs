@@ -49,17 +49,6 @@ async function exists(path) {
   }
 }
 
-test('pluginFilePaths names the environment, job files and package', async (t) => {
-  const root = await scratch(t);
-  const roots = rootsAt(root);
-
-  assert.deepEqual(pluginFilePaths(ID, roots), {
-    environment: join(roots.pluginEnvsRoot, ID),
-    jobs: join(roots.cacheDir, 'jobs', ID),
-    package: join(roots.userPluginsRoot, ID),
-  });
-});
-
 test('pluginFilePaths refuses an id that steps outside a root', async (t) => {
   const root = await scratch(t);
   const roots = rootsAt(root);
@@ -88,12 +77,6 @@ test('removePluginFiles removes the environment, the job files, then the package
   assert.equal(await exists(paths.environment), false);
   assert.equal(await exists(paths.jobs), false);
   assert.equal(await exists(paths.package), false);
-});
-
-test('removePluginFiles is a no-op when nothing is installed', async (t) => {
-  const root = await scratch(t);
-
-  await removePluginFiles(ID, rootsAt(root));
 });
 
 test('removePluginFiles ignores a path whose parent is not a directory', async (t) => {

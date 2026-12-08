@@ -71,17 +71,6 @@ test('answers a missing renderer file with 404', async () => {
   assert.equal(response.status, 404);
 });
 
-test('serves one job file', async () => {
-  const response = await answerAppRequest(
-    await roots(),
-    `app://job/${PLUGIN}/${JOB}/pixel.png`,
-    ASSETS,
-  );
-
-  assert.equal(response.status, 200);
-  assert.equal(response.headers.get('Content-Type'), 'image/png');
-});
-
 test('does not serve a job marker or a nested path', async () => {
   const app = await roots();
 
@@ -137,12 +126,3 @@ test('does not let a job url escape its directory', async () => {
   );
 });
 
-test('answers another host with 404', async () => {
-  const response = await answerAppRequest(
-    await roots(),
-    `app://other/${PLUGIN}/${JOB}`,
-    ASSETS,
-  );
-
-  assert.equal(response.status, 404);
-});

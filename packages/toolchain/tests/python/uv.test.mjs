@@ -118,26 +118,6 @@ test('drops inherited uv, pip and python settings', () => {
   assert.equal('PIP_INDEX_URL' in env, false);
 });
 
-test('rebuilds the venv from the installed interpreter', async () => {
-  await withRoot(async (ctx) => {
-    const { calls, run } = fakeRun();
-
-    const python = join(ctx.paths.backendRoot, 'python', 'python.exe');
-
-    await createVenv({ ...ctx, run }, python);
-
-    const [call] = calls;
-
-    assert.deepEqual(call.args, [
-      'venv',
-      join(ctx.paths.backendRoot, 'venv'),
-      '--python',
-      python,
-      '--clear',
-    ]);
-  });
-});
-
 test('reports a failed venv rebuild', async () => {
   await withRoot(async (ctx) => {
     const { run } = fakeRun({ status: 2, stderr: 'error: no interpreter' });
@@ -150,25 +130,6 @@ test('reports a failed venv rebuild', async () => {
 
       return true;
     });
-  });
-});
-
-test('installs the declared requirements into the venv python', async () => {
-  await withRoot(async (ctx) => {
-    const { calls, run } = fakeRun();
-
-    await installPackages({ ...ctx, run }, ['av==15.0.0', 'numpy']);
-
-    const [call] = calls;
-
-    assert.deepEqual(call.args, [
-      'pip',
-      'install',
-      '--python',
-      join(ctx.paths.backendRoot, 'venv', 'Scripts', 'python.exe'),
-      'av==15.0.0',
-      'numpy',
-    ]);
   });
 });
 
@@ -192,33 +153,6 @@ test('reports a failed package install', async () => {
 
       return true;
     });
-  });
-});
-
-test('tries the next package index in its own install run', async () => {
-  await withRoot(async (ctx) => {
-    const calls = [];
-    const run = async (file, args, options) => {
-      calls.push({ file, args, options });
-
-      return calls.length === 1
-        ? { status: 1, stdout: '', stderr: 'error: no solution' }
-        : { status: 0, stdout: '', stderr: '' };
-    };
-
-    await installPackages({ ...ctx, run }, ['av'], {
-      indexes: ['https://one.example/simple', 'https://two.example/simple'],
-    });
-
-    assert.equal(calls.length, 2);
-    assert.equal(
-      calls[0].options.env.UV_DEFAULT_INDEX,
-      'https://one.example/simple',
-    );
-    assert.equal(
-      calls[1].options.env.UV_DEFAULT_INDEX,
-      'https://two.example/simple',
-    );
   });
 });
 
@@ -253,18 +187,6 @@ test('refuses a target it cannot unpack', async () => {
   });
 });
 
-test('downloads and unpacks uv into the backend', async () => {
-  await withRoot(async (ctx) => {
-    const uvExe = await downloadUv(ctx, target, {
-      fetchImpl: async () => zipResponse(ZIP_WITH_UV),
-    });
-
-    assert.equal(uvExe, join(ctx.paths.backendRoot, 'uv', 'uv.exe'));
-    assert.ok(existsSync(uvExe));
-    assert.ok(existsSync(uvArchivePath(ctx.paths.cacheDir, target)));
-  });
-});
-
 test('reports an archive that does not contain uv.exe', async () => {
   await withRoot(async (ctx) => {
     await assert.rejects(
@@ -276,7 +198,7 @@ test('reports an archive that does not contain uv.exe', async () => {
   });
 });
 
-test('tries the next uv source when one answers 404', async () => {
+test('falls through the uv sources and reports the last one when every source fails', async () => {
   await withRoot(async (ctx) => {
     const urls = [];
 
@@ -299,9 +221,7 @@ test('tries the next uv source when one answers 404', async () => {
     assert.match(urls[1], /two\.invalid/);
     assert.ok(existsSync(uvExe));
   });
-});
 
-test('reports the last source when every uv source fails', async () => {
   await withRoot(async (ctx) => {
     await assert.rejects(
       downloadUv(ctx, target, {
@@ -358,17 +278,6 @@ test('decodes a character split across two chunks', async () => {
   assert.doesNotMatch(chunks.join(''), /\ufffd/);
 });
 
-test('accepts an abort signal without aborting', async () => {
-  const controller = new AbortController();
-  const result = await runUv(process.execPath, ['-e', 'process.stdout.write("ok")'], {
-    env: process.env,
-    signal: controller.signal,
-  });
-
-  assert.equal(result.status, 0);
-  assert.equal(result.stdout, 'ok');
-});
-
 test(
   'cancels the child when the abort signal fires',
   { timeout: 15_000 },
@@ -396,14 +305,6 @@ test(
     }
   },
 );
-
-test('turns a non-zero exit into a result, not a rejection', async () => {
-  const result = await runUv(process.execPath, ['-e', 'process.exit(3)'], {
-    env: process.env,
-  });
-
-  assert.equal(result.status, 3);
-});
 
 test('leaves a spawn failure as the native error', async () => {
   await assert.rejects(

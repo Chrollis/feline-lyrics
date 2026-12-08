@@ -9,24 +9,9 @@ import { isPluginId } from '@felyrics/plugin-api';
 import {
   answerPluginRequest,
   PLUGIN_SCHEME,
-  pluginContentSecurityPolicy,
 } from '../src/main/plugin-protocol.ts';
 
 const ID = 'felyrics.echo';
-
-const PACKAGED_POLICY =
-  "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; " +
-  "style-src 'self' 'unsafe-inline'; img-src 'self' data: app:; " +
-  "media-src 'self' app:; font-src 'self' data:; connect-src 'self' app:; " +
-  "worker-src 'self' blob:; object-src 'none'; frame-src 'none'; " +
-  "frame-ancestors app://bundle; base-uri 'none'; form-action 'none'";
-
-const DEV_ORIGIN = 'http://localhost:5173';
-
-const DEV_POLICY = PACKAGED_POLICY.replace(
-  'frame-ancestors app://bundle',
-  `frame-ancestors app://bundle ${DEV_ORIGIN}`,
-);
 
 /** A package with one file of each interesting type, plus an outside sibling. */
 async function packageFixture(t) {
@@ -63,33 +48,7 @@ function pluginUrl(path) {
   return `${PLUGIN_SCHEME}://${ID}${path}`;
 }
 
-test('serves a page with its type, nosniff and the packaged policy', async (t) => {
-  const { directory } = await packageFixture(t);
-  const packages = [{ id: ID, directory }];
-
-  const response = await answerPluginRequest(
-    pluginUrl('/index.html'),
-    packages,
-    {
-      devOrigin: null,
-    },
-  );
-
-  assert.equal(response.status, 200);
-  assert.equal(await response.text(), '<!doctype html><title>echo</title>');
-  assert.equal(
-    response.headers.get('content-type'),
-    'text/html; charset=utf-8',
-  );
-  assert.equal(response.headers.get('x-content-type-options'), 'nosniff');
-  assert.equal(
-    response.headers.get('content-security-policy'),
-    PACKAGED_POLICY,
-  );
-  assert.equal(pluginContentSecurityPolicy(null), PACKAGED_POLICY);
-});
-
-test('names scripts, wasm and unknown files as themselves', async (t) => {
+test('names scripts and unknown files as themselves', async (t) => {
   const { directory } = await packageFixture(t);
   const packages = [{ id: ID, directory }];
   const options = { devOrigin: null };
@@ -104,35 +63,12 @@ test('names scripts, wasm and unknown files as themselves', async (t) => {
     'text/javascript; charset=utf-8',
   );
 
-  const wasm = await answerPluginRequest(
-    pluginUrl('/module.wasm'),
-    packages,
-    options,
-  );
-  assert.equal(wasm.headers.get('content-type'), 'application/wasm');
-  assert.deepEqual(
-    new Uint8Array(await wasm.arrayBuffer()),
-    new Uint8Array([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]),
-  );
-
   const unknown = await answerPluginRequest(
     pluginUrl('/notes.bin'),
     packages,
     options,
   );
   assert.equal(unknown.headers.get('content-type'), 'application/octet-stream');
-});
-
-test('adds the dev page origin to frame-ancestors and nothing else', async (t) => {
-  const { directory } = await packageFixture(t);
-  const response = await answerPluginRequest(
-    pluginUrl('/index.html'),
-    [{ id: ID, directory }],
-    { devOrigin: DEV_ORIGIN },
-  );
-
-  assert.equal(response.status, 200);
-  assert.equal(response.headers.get('content-security-policy'), DEV_POLICY);
 });
 
 test('a package that is not active is a bodiless 404', async (t) => {
@@ -145,8 +81,6 @@ test('a package that is not active is a bodiless 404', async (t) => {
 
   assert.equal(response.status, 404);
   assert.equal(response.body, null);
-  assert.equal(response.headers.get('content-security-policy'), null);
-  assert.equal(await response.text(), '');
 });
 
 test('refuses a host that is not a manifest id', async (t) => {

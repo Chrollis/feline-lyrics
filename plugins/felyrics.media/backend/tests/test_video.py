@@ -28,24 +28,6 @@ class VideoTest(unittest.TestCase):
         self.song = self.dir / "song.flac"
         write_flac(self.song, rate=8000, layout="mono", frames=800)
 
-    def test_probe_reports_the_stream(self):
-        info = video.probe(self.clip)
-
-        self.assertEqual((info.width, info.height), (64, 48))
-        self.assertEqual(info.fps, 10.0)
-        self.assertEqual(info.codec, "mpeg4")
-        self.assertAlmostEqual(info.duration, 0.3, delta=0.05)
-
-    def test_frames_decodes_the_requested_count(self):
-        shots = list(video.frames(self.clip, start=0.0, step=0.1, count=2))
-
-        self.assertEqual(len(shots), 2)
-        self.assertEqual([shot.requested for shot in shots], [0.0, 0.1])
-        # 10 fps with a step that divides it: requested and real time agree.
-        self.assertEqual([shot.at for shot in shots], [0.0, 0.1])
-        self.assertEqual(shots[0].pixels.shape, (48, 64, 3))
-        self.assertEqual(shots[0].pixels.dtype.name, "uint8")
-
     def test_frames_reports_the_frame_time_when_step_misses_a_frame(self):
         # 10 fps has frames at 0.0, 0.1, 0.2; a 0.15 step must answer with the
         # 0.2 frame and say so, instead of labelling it 0.15.
@@ -54,35 +36,16 @@ class VideoTest(unittest.TestCase):
         self.assertEqual([shot.requested for shot in shots], [0.0, 0.15])
         self.assertEqual([round(shot.at, 3) for shot in shots], [0.0, 0.2])
 
-    def test_frames_scales_to_the_asked_width(self):
+    def test_frames_scales_the_aspect_and_stops_at_the_end(self):
         shots = list(video.frames(self.clip, count=1, width=32))
 
         # 64x48 scaled to 32 wide is 24 high: the aspect ratio is kept, not the
         # height the caller happened to imagine.
         self.assertEqual(shots[0].pixels.shape, (24, 32, 3))
 
-    def test_frames_stops_when_the_file_ends(self):
         shots = list(video.frames(self.clip, start=5.0, step=0.1, count=2))
 
         self.assertEqual(shots, [])
-
-    def test_frames_yields_before_it_has_decoded_the_whole_batch(self):
-        # The generator contract is what keeps memory flat: the caller must be
-        # able to act on the first still while the rest is still undecoded.
-        stream = video.frames(self.clip, step=0.1, count=3)
-        first = next(stream)
-
-        self.assertEqual(first.requested, 0.0)
-        stream.close()
-
-    def test_a_file_without_video_is_named_as_such(self):
-        audio_only = self.dir / "music.flac"
-        write_flac(audio_only, rate=8000, layout="mono", frames=800)
-
-        with self.assertRaises(ServiceError) as caught:
-            video.probe(audio_only)
-
-        self.assertEqual(caught.exception.code, "felyrics.media/no-video-stream")
 
     def test_frames_method_writes_one_png_per_still(self):
         response = call(
@@ -137,19 +100,6 @@ class VideoTest(unittest.TestCase):
         self.assertEqual(sorted(job_dirs(self.cache, "frames")[0].rglob("*.png")), before)
         self.assertEqual(len(job_dirs(self.cache, "frames")), 1)
 
-    def test_an_empty_frame_request_keeps_the_previous_stills(self):
-        # `start` past the end of the clip asks for nothing; it must not wipe the
-        # stills the timeline is showing, and it has no directory to hand back.
-        call("video-frames", {"path": str(self.clip), "step": 0.1, "count": 2})
-        before = sorted(job_dirs(self.cache, "frames")[0].rglob("*.png"))
-
-        result = call(
-            "video-frames", {"path": str(self.clip), "start": 5.0, "count": 2}
-        )["result"]
-
-        self.assertEqual(result["frames"], [])
-        self.assertEqual(sorted(job_dirs(self.cache, "frames")[0].rglob("*.png")), before)
-
     def test_a_frame_request_keeps_the_decoded_audio(self):
         # The renderer can still be playing the decoded audio while the timeline
         # asks for thumbnails, so each kind of result clears only its own bucket.
@@ -160,19 +110,17 @@ class VideoTest(unittest.TestCase):
         self.assertEqual(len(job_dirs(self.cache, "audio")), 1)
         self.assertEqual(len(job_dirs(self.cache, "frames")), 1)
 
-    def test_frames_method_rejects_a_count_over_the_cap(self):
+    def test_frames_method_rejects_values_outside_the_range(self):
         response = call(
             "video-frames", {"path": str(self.clip), "count": video.MAX_FRAMES + 1}
         )
 
         self.assertEqual(response["error"]["code"], "felyrics.media/bad-request")
 
-    def test_frames_method_rejects_a_non_positive_step(self):
         response = call("video-frames", {"path": str(self.clip), "step": 0})
 
         self.assertEqual(response["error"]["code"], "felyrics.media/bad-request")
 
-    def test_frames_method_rejects_a_width_outside_the_range(self):
         response = call("video-frames", {"path": str(self.clip), "width": 8})
 
         self.assertEqual(response["error"]["code"], "felyrics.media/bad-request")

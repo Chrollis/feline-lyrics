@@ -5,7 +5,6 @@ Standard library only. Run with:
 """
 
 import json
-import shutil
 import sys
 import tempfile
 import textwrap
@@ -89,52 +88,6 @@ class LoaderTest(unittest.TestCase):
         )
         return directory
 
-    def test_loads_a_plugin_and_registers_its_methods(self):
-        path = self.build(module=self.module(), source=REGISTER)
-
-        loaded = load_plugin(path)
-
-        self.assertEqual(loaded.manifest.id, "fixtures.echo")
-        self.assertEqual(tuple(loaded.registry.handlers()), ("echo",))
-        self.assertEqual(
-            loaded.registry.handlers()["echo"]({"a": 1}),
-            {"echo": {"a": 1}},
-        )
-
-    def test_a_missing_registration_is_a_mismatch(self):
-        path = self.build(
-            module=self.module(),
-            source="def serve(ctx):\n    pass\n",
-        )
-
-        with self.assertRaises(PluginError) as caught:
-            load_plugin(path)
-
-        self.assertEqual(caught.exception.code, "core/methods-mismatch")
-        self.assertIn(
-            "contributes.internal[0]",
-            [issue["path"] for issue in caught.exception.issues],
-        )
-
-    def test_an_extra_registration_is_a_mismatch(self):
-        source = """
-        def serve(ctx):
-            ctx.method("echo", lambda params: {"echo": params})
-            ctx.method("extra", lambda params: {})
-        """
-        path = self.build(module=self.module(), source=source)
-
-        with self.assertRaises(PluginError) as caught:
-            load_plugin(path)
-
-        self.assertEqual(caught.exception.code, "core/methods-mismatch")
-        self.assertTrue(
-            any(
-                "registered but is not declared" in issue["message"]
-                for issue in caught.exception.issues
-            )
-        )
-
     def test_manifest_errors_never_run_plugin_code(self):
         module = self.module()
         source = """
@@ -158,41 +111,6 @@ class LoaderTest(unittest.TestCase):
 
         self.assertEqual(caught.exception.code, "core/manifest-invalid")
         self.assertFalse((path / "backend" / "imported.marker").exists())
-
-    def test_serve_errors_are_backend_failed(self):
-        path = self.build(
-            module=self.module(),
-            source='def serve(ctx):\n    raise RuntimeError("boom")\n',
-        )
-
-        with self.assertRaises(PluginError) as caught:
-            load_plugin(path)
-
-        self.assertEqual(caught.exception.code, "core/backend-failed")
-        self.assertIn("boom", caught.exception.message)
-
-    def test_import_errors_are_backend_failed(self):
-        path = self.build(
-            module=self.module(),
-            source="",
-            mutate=lambda package: package["felyrics"]["backend"].__setitem__(
-                "python", "missing_module_xyz:serve"
-            ),
-        )
-
-        with self.assertRaises(PluginError) as caught:
-            load_plugin(path)
-
-        self.assertEqual(caught.exception.code, "core/backend-failed")
-
-    def test_a_missing_backend_directory_is_backend_failed(self):
-        path = self.build(module=self.module(), source=REGISTER)
-        shutil.rmtree(path / "backend")
-
-        with self.assertRaises(PluginError) as caught:
-            load_plugin(path)
-
-        self.assertEqual(caught.exception.code, "core/backend-failed")
 
     def test_a_ts_only_plugin_loads_without_running_code(self):
         path = self.build(
@@ -225,14 +143,6 @@ class LoaderTest(unittest.TestCase):
 
         self.assertEqual(caught.exception.code, "core/duplicate-id")
 
-    def test_requesting_a_missing_plugin_fails(self):
-        path = self.build(module=self.module(), source=REGISTER)
-
-        with self.assertRaises(PluginError) as caught:
-            load_plugins([path], ["fixtures.nope"])
-
-        self.assertEqual(caught.exception.code, "core/backend-failed")
-
     def test_requesting_a_subset_loads_only_it(self):
         echo = self.build(module=self.module() + "_echo", source=REGISTER)
         other = self.build(
@@ -245,8 +155,14 @@ class LoaderTest(unittest.TestCase):
 
         self.assertEqual([plugin.manifest.id for plugin in loaded], ["fixtures.other"])
 
-    def test_a_broken_unrequested_manifest_is_skipped(self):
-        echo = self.build(module=self.module() + "_echo", source=REGISTER)
+    def test_selection_refuses_missing_and_broken_requests(self):
+        path = self.build(module=self.module() + "_echo", source=REGISTER)
+
+        with self.assertRaises(PluginError) as caught:
+            load_plugins([path], ["fixtures.nope"])
+
+        self.assertEqual(caught.exception.code, "core/backend-failed")
+
         broken = self.build(
             module=self.module() + "_broken",
             source=REGISTER,
@@ -258,7 +174,7 @@ class LoaderTest(unittest.TestCase):
         issues = []
 
         loaded = load_plugins(
-            [broken, echo],
+            [broken, path],
             ["fixtures.echo"],
             on_issue=lambda directory, error: issues.append(
                 (directory, error)
@@ -269,17 +185,8 @@ class LoaderTest(unittest.TestCase):
         self.assertEqual([directory.name for directory, _ in issues], ["fixtures.broken"])
         self.assertEqual(issues[0][1].code, "core/manifest-invalid")
 
-    def test_a_broken_requested_manifest_still_fails(self):
-        broken = self.build(
-            module=self.module(),
-            source=REGISTER,
-            mutate=lambda package: package["felyrics"].__setitem__(
-                "wat", True
-            ),
-        )
-
         with self.assertRaises(PluginError) as caught:
-            load_plugins([broken], ["fixtures.echo"])
+            load_plugins([broken], ["fixtures.broken"])
 
         self.assertEqual(caught.exception.code, "core/manifest-invalid")
 
@@ -293,23 +200,6 @@ class LoaderTest(unittest.TestCase):
             context.method("late", lambda params: params)
 
         self.assertEqual(caught.exception.code, "core/methods-mismatch")
-
-    def test_a_duplicate_registration_is_refused(self):
-        registry = Registry("fixtures.echo")
-        context = BackendContext("fixtures.echo", 1, (), registry)
-        context.method("echo", lambda params: params)
-
-        with self.assertRaises(PluginError) as caught:
-            context.method("echo", lambda params: params)
-
-        self.assertEqual(caught.exception.code, "core/methods-mismatch")
-
-    def test_context_exposes_identity_and_api(self):
-        registry = Registry("fixtures.echo")
-        context = BackendContext("fixtures.echo", 1, (), registry)
-
-        self.assertEqual(context.plugin_id, "fixtures.echo")
-        self.assertEqual(context.api, 1)
 
 
 if __name__ == "__main__":

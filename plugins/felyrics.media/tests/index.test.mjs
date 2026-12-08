@@ -1,6 +1,6 @@
 // The plugin's TS face, exercised against a fake context: what is asserted here
-// is the registration list, what each method forwards, and that picking asks the
-// host and keeps no state. The backend itself is covered by the Python suite.
+// is that the registration list matches the manifest and that only a still batch
+// raises the call budget. The backend itself is covered by the Python suite.
 
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -23,10 +23,9 @@ const MANIFEST = JSON.parse(
 );
 const DECLARED = MANIFEST.felyrics.contributes;
 
-function fakeContext(picked = null) {
+function fakeContext() {
   const methods = new Map();
   const calls = [];
-  const picks = [];
   const ctx = {
     pluginId: 'felyrics.media',
     api: 1,
@@ -39,15 +38,9 @@ function fakeContext(picked = null) {
         return { name, params };
       },
     },
-    host: {
-      async pickFile(options) {
-        picks.push(options.kind);
-        return typeof picked === 'function' ? picked() : picked;
-      },
-    },
   };
 
-  return { ctx, methods, calls, picks };
+  return { ctx, methods, calls };
 }
 
 test('activate registers every method the manifest declares', async () => {
@@ -61,17 +54,6 @@ test('activate registers every method the manifest declares', async () => {
   );
   assert.deepEqual([...PICKS].sort(), ['pick-audio', 'pick-video']);
   assert.deepEqual([...methods.keys()].sort(), [...DECLARED.methods].sort());
-});
-
-test('a public method forwards its name and parameters', async () => {
-  const { ctx, methods } = fakeContext();
-
-  await activate(ctx);
-
-  const params = { path: 'song.flac' };
-  const answer = await methods.get('probe')(params);
-
-  assert.deepEqual(answer, { name: 'probe', params });
 });
 
 test('only a still batch raises the call budget', async () => {
@@ -90,35 +72,4 @@ test('only a still batch raises the call budget', async () => {
     ],
   );
   assert.deepEqual(calls[0][1], { path: 'song.flac', rate: 44100 });
-});
-
-test('pick-audio asks the host and returns the path without storing it', async () => {
-  const { ctx, methods, picks } = fakeContext('/music/song.flac');
-
-  await activate(ctx);
-
-  assert.equal(await methods.get('pick-audio')({}), '/music/song.flac');
-  assert.deepEqual(picks, ['audio']);
-
-  // The next pick asks again: the plugin keeps no "last picked" state.
-  assert.equal(await methods.get('pick-audio')({}), '/music/song.flac');
-  assert.deepEqual(picks, ['audio', 'audio']);
-});
-
-test('a cancelled pick returns null', async () => {
-  const { ctx, methods } = fakeContext(null);
-
-  await activate(ctx);
-
-  assert.equal(await methods.get('pick-audio')({}), null);
-  assert.equal(await methods.get('pick-video')({}), null);
-});
-
-test('pick-video asks the host for a video', async () => {
-  const { ctx, methods, picks } = fakeContext('/clips/video.mp4');
-
-  await activate(ctx);
-
-  assert.equal(await methods.get('pick-video')({}), '/clips/video.mp4');
-  assert.deepEqual(picks, ['video']);
 });

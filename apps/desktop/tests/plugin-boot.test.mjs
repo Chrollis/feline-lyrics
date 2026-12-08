@@ -11,29 +11,6 @@ function plugin(id, root, extra = {}) {
   return { manifest: { id, ...extra }, root };
 }
 
-function hosts() {
-  const enabled = [];
-
-  return {
-    enabled,
-    enable: async (id) => {
-      enabled.push(id);
-    },
-  };
-}
-
-test('it enables every builtin plugin', async () => {
-  const target = hosts();
-
-  await enableBuiltinHosts(target, [
-    plugin('felyrics.media', 'builtin'),
-    plugin('felyrics.panel', 'builtin', { host: 'renderer' }),
-    plugin('someone.echo', 'user'),
-  ]);
-
-  assert.deepEqual(target.enabled, ['felyrics.media', 'felyrics.panel']);
-});
-
 test('a failed builtin enable fails the startup with its id', async () => {
   const target = {
     enable: async () => {

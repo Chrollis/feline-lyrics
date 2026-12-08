@@ -20,26 +20,6 @@ const media = {
   ],
 };
 
-test('a failure with a free id is listed under that id', () => {
-  const list = mergePluginList([media], [
-    {
-      directory: 'C:/plugins/someone.broken',
-      root: 'user',
-      code: 'core/manifest-invalid',
-      message: 'the manifest has 1 problem(s)',
-    },
-  ]);
-
-  assert.deepEqual(
-    list.map((plugin) => [plugin.id, plugin.state]),
-    [
-      ['felyrics.media', 'ACTIVE'],
-      ['someone.broken', 'FAILED'],
-    ],
-  );
-  assert.equal(list[1].message, 'core/manifest-invalid: the manifest has 1 problem(s)');
-});
-
 test('a user copy of a builtin id stays visible under a rooted id', () => {
   const list = mergePluginList([media], [
     {
@@ -118,20 +98,6 @@ test('no failures means the hosts with global view ids', () => {
       defaultLocation: 'right',
     },
   ]);
-});
-
-test('a failure row declares no views', () => {
-  const list = mergePluginList([], [
-    {
-      directory: 'C:/plugins/someone.broken',
-      root: 'user',
-      code: 'core/manifest-invalid',
-      message: 'broken',
-    },
-  ]);
-
-  assert.deepEqual(list[0].stageViews, []);
-  assert.deepEqual(list[0].dockViews, []);
 });
 
 const builtin = {

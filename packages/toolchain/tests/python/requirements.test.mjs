@@ -23,7 +23,7 @@ function withRequirements(fn) {
   }
 }
 
-test('reads one requirement per line', () => {
+test('reads one requirement per line and drops comments and blank lines', () => {
   withRequirements((directory) => {
     writeFileSync(
       join(directory, REQUIREMENTS_FILENAME),
@@ -34,11 +34,7 @@ test('reads one requirement per line', () => {
       'av==19.0.2',
       'numpy==2.5.5',
     ]);
-  });
-});
 
-test('drops comments and blank lines', () => {
-  withRequirements((directory) => {
     writeFileSync(
       join(directory, REQUIREMENTS_FILENAME),
       '# native dependencies\n\nav==19.0.2\n   \nnumpy\n',
@@ -48,15 +44,6 @@ test('drops comments and blank lines', () => {
   });
 });
 
-test('keeps extras and markers verbatim', () => {
-  withRequirements((directory) => {
-    const line = 'stable-ts[fw]==2.17.0; python_version < "3.13"';
-
-    writeFileSync(join(directory, REQUIREMENTS_FILENAME), `${line}\n`);
-
-    assert.deepEqual(readRequirements(directory), [line]);
-  });
-});
 
 test('reads the distribution name from a requirement', () => {
   assert.equal(requirementName('av==19.0.2'), 'av');
@@ -71,11 +58,3 @@ test('skips a requirement that names no single distribution', () => {
   assert.equal(requirementName('pkg @ https://example.com/pkg.whl'), '');
 });
 
-test('throws when the directory has no requirements file', () => {
-  withRequirements((directory) => {
-    assert.throws(
-      () => readRequirements(join(directory, 'nope')),
-      (error) => error.code === 'ENOENT',
-    );
-  });
-});

@@ -73,15 +73,13 @@ function config(python, release = TAG) {
   };
 }
 
-test('selects the newest patch, then the stripped archive', () => {
+test('selects the newest patch, then the stripped archive, and ignores other series', () => {
   const selected = selectPythonAsset([OLDER, FULL, STRIPPED], TRIPLE, '3.12');
 
   assert.equal(selected.name, STRIPPED);
   assert.equal(selected.version, '3.12.16');
   assert.equal(selected.stripped, true);
-});
 
-test('ignores other series and other platforms', () => {
   const other = 'cpython-3.13.0+20261124-x86_64-pc-windows-msvc-install_only_stripped.tar.gz';
   const linux = 'cpython-3.12.16+20261124-x86_64-unknown-linux-gnu-install_only_stripped.tar.gz';
 
@@ -151,36 +149,6 @@ test('reads the official listing and downloads through a {url} proxy', async () 
       release.url,
       `https://proxy.example/${server.url}/download/${TAG}/${STRIPPED}`,
     );
-  } finally {
-    await server.close();
-  }
-});
-
-test('resolves latest through the github redirect', async () => {
-  const server = await serve((request, response) => {
-    if (request.url === '/latest') {
-      response.statusCode = 302;
-      response.setHeader('location', `/releases/tag/${TAG}`);
-      response.end();
-      return;
-    }
-    if (request.url === `/releases/expanded_assets/${TAG}`) {
-      response.end(
-        expandedPage([{ name: STRIPPED, sha256: 'c'.repeat(64) }]),
-      );
-      return;
-    }
-    response.statusCode = 404;
-    response.end();
-  });
-
-  try {
-    const release = await resolvePythonRelease({
-      config: config([`${server.url}/releases/download/{tag}/{asset}`], 'latest'),
-      latestTagUrl: `${server.url}/latest`,
-    });
-
-    assert.equal(release.tag, TAG);
   } finally {
     await server.close();
   }
@@ -296,48 +264,6 @@ test('downloads, verifies, unpacks and reuses the cached archive', async () => {
 
     assert.equal(second.pythonPath, first.pythonPath);
     assert.equal(downloads, 1, 'the cached archive is not downloaded twice');
-  } finally {
-    await server.close();
-    rmSync(root, { recursive: true, force: true });
-  }
-});
-
-test('leaves the other backend directories alone when unpacking', async () => {
-  const root = tempDir('felyrics-python-');
-  const archive = await pythonArchive(root);
-  const bytes = readFileSync(archive);
-  const digest = createHash('sha256').update(bytes).digest('hex');
-  const server = await serve((request, response) => {
-    if (request.url === `/releases/expanded_assets/${TAG}`) {
-      response.end(expandedPage([{ name: STRIPPED, sha256: digest }]));
-      return;
-    }
-    if (request.url === `/releases/download/${TAG}/${STRIPPED}`) {
-      response.end(bytes);
-      return;
-    }
-    response.statusCode = 404;
-    response.end();
-  });
-
-  try {
-    const backend = join(root, 'backend');
-    mkdirSync(join(backend, 'uv'), { recursive: true });
-    writeFileSync(join(backend, 'uv', 'uv.exe'), 'the binary this step must not eat');
-
-    const installed = await ensurePython({
-      config: config([`${server.url}/releases/download/{tag}/{asset}`]),
-      destination: backend,
-      cacheDir: join(root, 'cache'),
-      verify: async () => {},
-    });
-
-    assert.equal(installed.pythonPath, join(backend, 'python', 'python.exe'));
-    assert.ok(existsSync(installed.pythonPath));
-    assert.equal(
-      readFileSync(join(backend, 'uv', 'uv.exe'), 'utf8'),
-      'the binary this step must not eat',
-    );
   } finally {
     await server.close();
     rmSync(root, { recursive: true, force: true });

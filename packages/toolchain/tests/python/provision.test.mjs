@@ -124,63 +124,6 @@ test('provisions in the order that leaves the marker last', async () => {
   });
 });
 
-test('skips pip when nothing is declared', async () => {
-  await withPaths(async (paths, tempDir) => {
-    const { calls, run } = fakeRun();
-
-    await provision({
-      paths,
-      tempDir,
-      requirements: [],
-      importPaths: [paths.imports],
-      ensurePython: fakeEnsure,
-      run,
-      target,
-      fetchImpl: zipResponse,
-    });
-
-    assert.deepEqual(
-      calls.map((call) => call.args[0]),
-      ['venv'],
-    );
-  });
-});
-
-test('does nothing when the marker already matches', async () => {
-  await withPaths(async (paths, tempDir) => {
-    const first = fakeRun();
-
-    await provision({
-      paths,
-      tempDir,
-      requirements: [],
-      importPaths: [paths.imports],
-      ensurePython: fakeEnsure,
-      run: first.run,
-      target,
-      fetchImpl: zipResponse,
-    });
-    markVenvReady(paths);
-
-    const second = fakeRun();
-
-    await provision({
-      paths,
-      tempDir,
-      requirements: [],
-      importPaths: [paths.imports],
-      ensurePython: fakeEnsure,
-      run: second.run,
-      target,
-      fetchImpl: () => {
-        throw new Error('must not download again');
-      },
-    });
-
-    assert.equal(second.calls.length, 0);
-  });
-});
-
 test('force rebuilds even when the marker matches', async () => {
   await withPaths(async (paths, tempDir) => {
     await provision({

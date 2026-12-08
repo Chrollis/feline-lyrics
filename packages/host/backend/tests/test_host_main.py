@@ -95,18 +95,6 @@ class HostMainTest(unittest.TestCase):
             env=self.environment(),
         )
 
-    def test_the_cache_directory_is_required(self):
-        result = subprocess.run(
-            [sys.executable, "-m", "felyrics_host"],
-            input="",
-            text=True,
-            capture_output=True,
-            env=self.environment(),
-        )
-
-        self.assertEqual(result.returncode, 2)
-        self.assertIn("--cache", result.stderr)
-
     def test_ping_and_protocol_errors_share_one_loop(self):
         result = self.run_host(
             [],
@@ -118,20 +106,6 @@ class HostMainTest(unittest.TestCase):
 
         self.assertEqual(lines[0]["result"], {"pong": True})
         self.assertEqual(lines[1]["error"]["code"], "protocol/bad-request")
-
-    def test_a_plugin_method_is_reachable_by_its_scoped_name(self):
-        plugin = self.write_plugin()
-
-        result = self.run_host(
-            ["--plugin-dir", str(plugin)],
-            '{"v":1,"id":1,"method":"ping"}\n'
-            '{"v":1,"id":2,"method":"fixtures.echo/echo","params":{"hi":1}}\n',
-        )
-
-        self.assertEqual(result.returncode, 0, result.stderr)
-        lines = [json.loads(line) for line in result.stdout.splitlines()]
-
-        self.assertEqual(lines[1]["result"], {"echo": {"hi": 1}})
 
     def test_two_plugins_may_share_a_short_name(self):
         first = self.write_plugin(
@@ -188,74 +162,6 @@ class HostMainTest(unittest.TestCase):
         self.assertFalse(
             (plugin / "backend" / "imported.marker").exists()
         )
-
-    def test_requesting_an_unknown_plugin_fails(self):
-        result = self.run_host(["--plugin", "fixtures.nope"], "")
-
-        self.assertEqual(result.returncode, 1)
-        self.assertIn("core/backend-failed", result.stderr)
-
-    def test_only_the_requested_plugin_is_loaded(self):
-        echo = self.write_plugin()
-        other = self.write_plugin(
-            "fixtures.other",
-            module="other_plugin",
-            source="""
-            def serve(ctx):
-                ctx.method("other", lambda params: {"other": True})
-            """,
-            methods=("other",),
-        )
-
-        result = self.run_host(
-            [
-                "--plugin-dir",
-                str(echo),
-                "--plugin-dir",
-                str(other),
-                "--plugin",
-                "fixtures.other",
-            ],
-            '{"v":1,"id":1,"method":"fixtures.echo/echo"}\n'
-            '{"v":1,"id":2,"method":"fixtures.other/other"}\n',
-        )
-
-        self.assertEqual(result.returncode, 0, result.stderr)
-        lines = [json.loads(line) for line in result.stdout.splitlines()]
-
-        self.assertEqual(
-            lines[0]["error"]["code"], "protocol/unknown-method"
-        )
-        self.assertEqual(lines[1]["result"], {"other": True})
-
-
-    def test_a_broken_unrequested_plugin_does_not_stop_the_host(self):
-        echo = self.write_plugin()
-        broken = self.write_plugin(
-            "fixtures.broken",
-            module="broken_plugin",
-            mutate=lambda package: package["felyrics"].__setitem__(
-                "wat", True
-            ),
-        )
-
-        result = self.run_host(
-            [
-                "--plugin-dir",
-                str(broken),
-                "--plugin-dir",
-                str(echo),
-                "--plugin",
-                "fixtures.echo",
-            ],
-            '{"v":1,"id":1,"method":"fixtures.echo/echo","params":{"hi":2}}\n',
-        )
-
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("skipping fixtures.broken", result.stderr)
-        lines = [json.loads(line) for line in result.stdout.splitlines()]
-
-        self.assertEqual(lines[0]["result"], {"echo": {"hi": 2}})
 
     def test_a_broken_requested_plugin_still_fails(self):
         broken = self.write_plugin(

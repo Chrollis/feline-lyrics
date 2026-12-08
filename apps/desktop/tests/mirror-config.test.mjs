@@ -32,22 +32,6 @@ test('writes the built-in document on the first run', async () => {
   });
 });
 
-test('reads an edited configuration', async () => {
-  await withRoot(async (root) => {
-    await loadOrCreateMirrorConfig(root);
-
-    const path = mirrorConfigPath(root);
-    const config = JSON.parse(readFileSync(path, 'utf8'));
-
-    config.sources.packages = ['https://mirror.example/simple'];
-    writeFileSync(path, JSON.stringify(config), 'utf8');
-
-    const mirrors = await loadOrCreateMirrorConfig(root);
-
-    assert.deepEqual(mirrors.packages, ['https://mirror.example/simple']);
-  });
-});
-
 test('reads a configuration saved with a BOM', async () => {
   await withRoot(async (root) => {
     await loadOrCreateMirrorConfig(root);

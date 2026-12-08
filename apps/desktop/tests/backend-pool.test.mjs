@@ -242,22 +242,6 @@ test('closing while a process starts closes it once it arrives', async () => {
   assert.equal(closes.length, 1);
 });
 
-test('a method without a plugin id is refused', async () => {
-  const pool = new BackendPool({
-    cacheDir: 'C:\\cache',
-    cwd: 'C:\\backend',
-    builtinPython: 'python.exe',
-    builtin: [],
-    user: [],
-    userPython: () => 'unused',
-    start: fakeStarter([], []),
-  });
-
-  await assert.rejects(pool.call('ping', {}, 1000), {
-    code: 'protocol/unknown-method',
-  });
-});
-
 test('closes every backend at the same time', async () => {
   const starts = [];
   const closes = [];

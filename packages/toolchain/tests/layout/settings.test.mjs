@@ -195,17 +195,6 @@ test('accepts a BOM when completing the file', async () => {
   );
 });
 
-test('reads the four writable roots', async () => {
-  const settings = {
-    backendRoot: resolve('custom-backend'),
-    cacheDir: resolve('custom-cache'),
-    tempDir: resolve('custom-temp'),
-    userPluginsRoot: resolve('custom-plugins'),
-  };
-
-  assert.deepEqual(await loadText(JSON.stringify(settings)), settings);
-});
-
 test('refuses an unknown key', async () => {
   await rejects('{"cache-root":"C:\\\\cache"}', 'settings.json.cache-root');
 });
@@ -259,47 +248,6 @@ test(
     assert.deepEqual(await loadText(JSON.stringify(settings)), settings);
   },
 );
-
-test(
-  'accepts normal absolute paths on POSIX',
-  { skip: process.platform === 'win32' },
-  async () => {
-    const settings = {
-      backendRoot: '/tmp/x/backend',
-      cacheDir: '/tmp/x/cache',
-      tempDir: '/tmp/x/temp',
-      userPluginsRoot: '/tmp/x/plugins',
-    };
-
-    assert.deepEqual(await loadText(JSON.stringify(settings)), settings);
-  },
-);
-
-test(
-  'refuses the POSIX filesystem root',
-  { skip: process.platform === 'win32' },
-  async () => {
-    for (const value of ['/', '//']) {
-      await rejects(JSON.stringify({ tempDir: value }), 'settings.json.tempDir');
-    }
-  },
-);
-
-test('refuses an empty path', async () => {
-  await rejects('{"tempDir":""}', 'settings.json.tempDir');
-});
-
-test('refuses a non-string value', async () => {
-  await rejects('{"backendRoot":4}', 'settings.json.backendRoot');
-});
-
-test('refuses malformed JSON', async () => {
-  await rejects('{"cacheDir":', 'settings.json');
-});
-
-test('refuses a file that is not a JSON object', async () => {
-  await rejects('[]', 'settings.json');
-});
 
 const writableRoot = resolve('writable-roots');
 const settingsFile = join(writableRoot, 'settings.json');

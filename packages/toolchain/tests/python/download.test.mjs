@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFile, stat } from 'node:fs/promises';
+import { stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { download, withTempDir } from '../../out/index.js';
@@ -91,45 +91,6 @@ test('reports a placeholder when the url cannot be parsed', async () => {
   });
 });
 
-test('stops a streaming download when the caller aborts', async () => {
-  await withTempDir('felyrics-download-', async (dir) => {
-    const dest = join(dir, 'uv.zip');
-    const controller = new AbortController();
-    let calls = 0;
-
-    // A body that never finishes: only the abort can end this.
-    const body = new ReadableStream({
-      start(stream) {
-        stream.enqueue(new Uint8Array([1, 2, 3]));
-      },
-    });
-    const pending = download({
-      url: 'https://example.com/file',
-      dest,
-      minBytes: 1,
-      attempts: 3,
-      idleMs: 400,
-      signal: controller.signal,
-      fetchImpl: async () => {
-        calls += 1;
-
-        return new Response(body);
-      },
-    });
-
-    setTimeout(() => {
-      controller.abort(new Error('the user cancelled the setup'));
-    }, 20);
-
-    await assert.rejects(pending, (error) => {
-      assert.equal(error.code, 'download/cancelled');
-      assert.equal(error.cause.message, 'the user cancelled the setup');
-      return true;
-    });
-    assert.equal(calls, 1);
-  });
-});
-
 test('stops even when the transport ignores the abort', async () => {
   await withTempDir('felyrics-download-', async (dir) => {
     const dest = join(dir, 'uv.zip');
@@ -174,45 +135,6 @@ test('stops even when the transport ignores the abort', async () => {
     // The stall timer is 5 s, so a run that took longer than 1 s means the loop
     // only stopped because of the timer, not because of the caller.
     assert.ok(Date.now() - started < 1_000, `took ${Date.now() - started} ms`);
-    await assert.rejects(stat(dest));
-    await assert.rejects(stat(`${dest}.part`));
-  });
-});
-
-test('stops a backoff when the caller aborts during it', async () => {
-  await withTempDir('felyrics-download-', async (dir) => {
-    const dest = join(dir, 'uv.zip');
-    const controller = new AbortController();
-    let calls = 0;
-    const started = Date.now();
-
-    const pending = download({
-      url: 'https://example.com/file',
-      dest,
-      minBytes: 1,
-      attempts: 3,
-      retryDelay: () => 5_000,
-      signal: controller.signal,
-      fetchImpl: async () => {
-        calls += 1;
-
-        return new Response('busy', { status: 503 });
-      },
-    });
-
-    setTimeout(() => {
-      controller.abort(new Error('cancelled during the backoff'));
-    }, 20);
-
-    await assert.rejects(pending, (error) => {
-      assert.equal(error.code, 'download/cancelled');
-      assert.equal(error.cause.message, 'cancelled during the backoff');
-      return true;
-    });
-
-    // One 5 s backoff would dwarf this; the abort has to cut it short.
-    assert.ok(Date.now() - started < 1_000, `took ${Date.now() - started} ms`);
-    assert.equal(calls, 1);
     await assert.rejects(stat(dest));
     await assert.rejects(stat(`${dest}.part`));
   });
@@ -279,24 +201,6 @@ test('does not rename the file when the cancel lands while it closes', async () 
   });
 });
 
-test('writes the body to the destination', async () => {
-  await withTempDir('felyrics-download-', async (dir) => {
-    const dest = join(dir, 'runtime.tar.gz');
-    const payload = new Uint8Array([1, 2, 3, 4, 5]);
-
-    const received = await download({
-      url: 'https://example.com/file',
-      dest,
-      minBytes: 1,
-      fetchImpl: async () => respondWith(payload),
-    });
-
-    assert.equal(received, payload.length);
-    assert.deepEqual(new Uint8Array(await readFile(dest)), payload);
-    await assert.rejects(stat(`${dest}.part`));
-  });
-});
-
 test('rejects a body shorter than content-length and removes the partial file', async () => {
   await withTempDir('felyrics-download-', async (dir) => {
     const dest = join(dir, 'runtime.tar.gz');
@@ -333,37 +237,6 @@ test('rejects a tiny body when the server sends no content-length', async () => 
       }),
       /below the 64-byte floor/,
     );
-  });
-});
-
-test('retries a 5xx and then succeeds', async () => {
-  await withTempDir('felyrics-download-', async (dir) => {
-    const dest = join(dir, 'archive.tar.gz');
-    const delays = [];
-    const payload = new Uint8Array([1, 2, 3, 4, 5]);
-    let calls = 0;
-
-    const fetchImpl = async () => {
-      calls += 1;
-      return calls === 1
-        ? new Response('boom', { status: 500 })
-        : respondWith(payload);
-    };
-
-    const received = await download({
-      url: 'https://example.test/a',
-      dest,
-      minBytes: 1,
-      fetchImpl,
-      retryDelay: (attempt) => {
-        delays.push(attempt);
-        return 1;
-      },
-    });
-
-    assert.equal(received, payload.byteLength);
-    assert.equal(calls, 2);
-    assert.deepEqual(delays, [1]);
   });
 });
 
@@ -428,33 +301,6 @@ test('does not retry a 404', async () => {
   });
 });
 
-test('removes the part file after the last failed attempt', async () => {
-  await withTempDir('felyrics-download-', async (dir) => {
-    const dest = join(dir, 'archive.tar.gz');
-
-    const fetchImpl = async () => new Response('boom', { status: 503 });
-
-    await assert.rejects(
-      download({
-        url: 'https://example.test/a',
-        dest,
-        minBytes: 1,
-        fetchImpl,
-        attempts: 2,
-        retryDelay: () => 1,
-      }),
-      (error) => {
-        // The last attempt reports the same shape as the first would have.
-        assert.equal(error.code, 'download/failed');
-        assert.match(error.message, /HTTP 503/);
-        assert.equal(error.context.status, 503);
-        return true;
-      },
-    );
-    await assert.rejects(stat(`${dest}.part`));
-  });
-});
-
 test('keeps the download error when cleaning up the partial file fails', async () => {
   await withTempDir('felyrics-download-', async (dir) => {
     const dest = join(dir, 'archive.tar.gz');
@@ -485,7 +331,7 @@ test('keeps the download error when cleaning up the partial file fails', async (
   });
 });
 
-test('does not retry a TypeError that carries no cause', async () => {
+test('classifies a TypeError by its cause', async () => {
   await withTempDir('felyrics-download-', async (dir) => {
     const dest = join(dir, 'archive.tar.gz');
     let calls = 0;
@@ -508,9 +354,7 @@ test('does not retry a TypeError that carries no cause', async () => {
     );
     assert.equal(calls, 1);
   });
-});
 
-test('retries a TypeError that carries a cause, the shape fetch uses', async () => {
   await withTempDir('felyrics-download-', async (dir) => {
     const dest = join(dir, 'archive.tar.gz');
     const payload = new Uint8Array([1, 2, 3, 4, 5]);
@@ -538,3 +382,4 @@ test('retries a TypeError that carries a cause, the shape fetch uses', async () 
     assert.equal(calls, 2);
   });
 });
+

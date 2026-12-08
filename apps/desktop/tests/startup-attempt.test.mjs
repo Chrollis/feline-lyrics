@@ -9,21 +9,6 @@ import {
   withDeadline,
 } from '../src/main/startup-attempt.ts';
 
-test('withDeadline resolves before the deadline', async () => {
-  let timedOut = false;
-
-  const value = await withDeadline(
-    Promise.resolve(42),
-    () => {
-      timedOut = true;
-    },
-    1_000,
-  );
-
-  assert.equal(value, 42);
-  assert.equal(timedOut, false);
-});
-
 test('a timeout aborts the attempt and rejects with core/timeout', async () => {
   const attempt = beginStartup(
     (signal) =>
@@ -49,7 +34,7 @@ test('a timeout aborts the attempt and rejects with core/timeout', async () => {
   await attempt.settled;
 });
 
-test('settleStartup waits for abort-aware work and reports it settled', async () => {
+test('settleStartup reports work that settled, abort-aware or already finished', async () => {
   const attempt = beginStartup(
     (signal) =>
       new Promise((resolve) => {
@@ -61,13 +46,11 @@ test('settleStartup waits for abort-aware work and reports it settled', async ()
 
   assert.equal(await settleStartup(attempt, 1_000), true);
   assert.equal(attempt.controller.signal.aborted, true);
-});
 
-test('settleStartup reports work that already finished as settled', async () => {
-  const attempt = beginStartup(async () => 'done');
+  const finished = beginStartup(async () => 'done');
 
-  assert.equal(await settleStartup(attempt, 1_000), true);
-  assert.equal(attempt.controller.signal.aborted, true);
+  assert.equal(await settleStartup(finished, 1_000), true);
+  assert.equal(finished.controller.signal.aborted, true);
 });
 
 test('settleStartup returns false when the work ignores the abort', async () => {

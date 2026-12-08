@@ -116,52 +116,62 @@ test('reuses the environment when the inputs did not change', async () => {
   rmSync(root, { recursive: true, force: true });
 });
 
-test('rebuilds when the requirements change', async () => {
-  const { root, paths, envRoot } = makeRoot();
-  const calls = [];
-  const options = {
-    paths,
-    envRoot,
+test('rebuilds when the requirements or the import paths change', async () => {
+  const requirementsRoot = makeRoot();
+  const requirementsCalls = [];
+  const requirementsOptions = {
+    paths: requirementsRoot.paths,
+    envRoot: requirementsRoot.envRoot,
     id: 'fixtures.echo',
-    importPaths: [join(root, 'host-backend')],
+    importPaths: [join(requirementsRoot.root, 'host-backend')],
     requirements: ['av==19.0.2'],
-    tempDir: join(root, 'temp'),
-    run: fakeRun(calls),
+    tempDir: join(requirementsRoot.root, 'temp'),
+    run: fakeRun(requirementsCalls),
   };
 
-  await provisionPluginEnvironment(options);
-  const afterFirst = calls.length;
-  await provisionPluginEnvironment({ ...options, requirements: ['av==20.0.0'] });
+  await provisionPluginEnvironment(requirementsOptions);
+  const afterFirst = requirementsCalls.length;
+  await provisionPluginEnvironment({
+    ...requirementsOptions,
+    requirements: ['av==20.0.0'],
+  });
 
-  assert.ok(calls.length > afterFirst, 'changed requirements rebuild the venv');
+  assert.ok(
+    requirementsCalls.length > afterFirst,
+    'changed requirements rebuild the venv',
+  );
 
-  rmSync(root, { recursive: true, force: true });
-});
+  rmSync(requirementsRoot.root, { recursive: true, force: true });
 
-test('rebuilds when the import paths move', async () => {
-  const { root, paths, envRoot } = makeRoot();
-  const calls = [];
-  const options = {
-    paths,
-    envRoot,
+  const importsRoot = makeRoot();
+  const importsCalls = [];
+  const importsOptions = {
+    paths: importsRoot.paths,
+    envRoot: importsRoot.envRoot,
     id: 'fixtures.echo',
-    importPaths: [join(root, 'host-a')],
+    importPaths: [join(importsRoot.root, 'host-a')],
     requirements: ['av==19.0.2'],
-    tempDir: join(root, 'temp'),
-    run: fakeRun(calls),
+    tempDir: join(importsRoot.root, 'temp'),
+    run: fakeRun(importsCalls),
   };
 
-  await provisionPluginEnvironment(options);
-  const afterFirst = calls.length;
-  await provisionPluginEnvironment({ ...options, importPaths: [join(root, 'host-b')] });
+  await provisionPluginEnvironment(importsOptions);
+  const afterImport = importsCalls.length;
+  await provisionPluginEnvironment({
+    ...importsOptions,
+    importPaths: [join(importsRoot.root, 'host-b')],
+  });
 
-  assert.ok(calls.length > afterFirst, 'changed import paths rebuild the venv');
+  assert.ok(importsCalls.length > afterImport, 'changed import paths rebuild the venv');
 
-  const marker = await readReadyMarker(backendPaths(join(envRoot, 'fixtures.echo')));
-  assert.equal(marker?.imports, resolve(join(root, 'host-b')));
+  const marker = await readReadyMarker(
+    backendPaths(join(importsRoot.envRoot, 'fixtures.echo')),
+  );
+  assert.equal(marker?.imports, resolve(join(importsRoot.root, 'host-b')));
 
-  rmSync(root, { recursive: true, force: true });
+  rmSync(importsRoot.root, { recursive: true, force: true });
 });
+
 
 test('a failed install leaves no ready marker', async () => {
   const { root, paths, envRoot } = makeRoot();

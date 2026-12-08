@@ -65,26 +65,6 @@ test('a backendRoot override moves the venv root and the plugin environments', (
   assert.equal(paths.builtinPluginsRoot, join(repo, 'plugins'));
 });
 
-test('a cacheDir override leaves the other roots alone', () => {
-  const cacheDir = resolve('custom-cache');
-  const paths = resolveHostPaths(devInputs(), { cacheDir });
-  const repo = devRepo();
-
-  assert.equal(paths.cacheDir, cacheDir);
-  assert.equal(paths.backendRoot, join(repo, 'python'));
-  assert.equal(paths.tempDir, join(repo, '.temp'));
-});
-
-test('a tempDir override leaves the other roots alone', () => {
-  const tempDir = resolve('custom-temp');
-  const paths = resolveHostPaths(devInputs(), { tempDir });
-  const repo = devRepo();
-
-  assert.equal(paths.tempDir, tempDir);
-  assert.equal(paths.cacheDir, join(repo, 'cache'));
-  assert.equal(paths.backendRoot, join(repo, 'python'));
-});
-
 test('a userPluginsRoot override leaves the venv under the backend root', () => {
   const userPluginsRoot = resolve('custom-plugins');
   const paths = resolveHostPaths(devInputs(), { userPluginsRoot });

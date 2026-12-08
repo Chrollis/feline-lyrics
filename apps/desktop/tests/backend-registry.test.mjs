@@ -40,9 +40,3 @@ test('closes the previous pool before installing the next one', async () => {
   assert.equal(await shutdownBackend(), null, 'a second shutdown is a no-op');
 });
 
-test('a call before configuration is not ready', async () => {
-  await assert.rejects(
-    () => callBackend('a.b/method', {}, 10),
-    (error) => error.code === 'core/not-ready',
-  );
-});

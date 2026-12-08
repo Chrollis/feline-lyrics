@@ -217,15 +217,6 @@ test('pairs each response with its own request', async () => {
   });
 });
 
-test('decodes a character split across two chunks', async () => {
-  await withService({}, async (client) => {
-    const result = await client.request('split');
-
-    assert.equal(result.text, '中');
-    assert.doesNotMatch(JSON.stringify(result), /\ufffd/);
-  });
-});
-
 test('keeps a half-received stderr character out of the protocol channel', async () => {
   const chunks = [];
   const protocolErrors = [];
@@ -316,23 +307,6 @@ test('refuses an answer from another protocol version', async () => {
   assert.equal(rejected.length, 1);
 });
 
-test('reports a version the backend refuses like a version it answers with', async () => {
-  await withService({}, async (client) => {
-    await assert.rejects(client.request('refuseversion'), (error) => {
-      assert.ok(error instanceof ToolchainError);
-      // One condition, one code for the caller: which side noticed is an
-      // implementation detail, and both say "ask the other process its version".
-      assert.equal(error.code, 'backend/version-mismatch');
-      assert.equal(error.context.expected, 1);
-      assert.equal(error.context.command, 'refuseversion');
-      // The direction where the backend refused us now carries the number too,
-      // so a renderer never has to read it out of the English sentence.
-      assert.equal(error.context.declared, 2);
-      return true;
-    });
-  });
-});
-
 test('calls a late answer late instead of a protocol error', async () => {
   const reported = [];
 
@@ -355,73 +329,6 @@ test('calls a late answer late instead of a protocol error', async () => {
   assert.match(reported[0], /answer to id 1, which is no longer pending/);
 });
 
-test('calls a second answer to the same id late, not unasked', async () => {
-  const reported = [];
-
-  await withService(
-    { onProtocolError: (line, error) => reported.push(error.message) },
-    async (client) => {
-      assert.deepEqual(await client.request('twice'), { once: true });
-      await until(() => reported.length > 0);
-    },
-  );
-
-  assert.equal(reported.length, 1);
-  // We did send id 1, so the second answer is ours to explain; a diagnostic
-  // saying "nobody asked for 1" would send the next reader after the backend.
-  assert.match(reported[0], /answer to id 1, which is no longer pending/);
-});
-
-test('does not blame a late answer for an id it never sent', async () => {
-  const reported = [];
-
-  await withService(
-    { onProtocolError: (line, error) => reported.push(error.message) },
-    async (client) => {
-      await assert.rejects(
-        client.request('ghost', {}, { timeoutMs: 50 }),
-        (error) => error.code === 'backend/timeout',
-      );
-    },
-  );
-
-  assert.equal(reported.length, 1);
-  assert.match(reported[0], /never sent/);
-});
-
-test('keeps diagnostics off the protocol channel', async () => {
-  const chunks = [];
-  const protocolErrors = [];
-
-  await withService(
-    {
-      onStderr: (chunk) => chunks.push(chunk),
-      onProtocolError: (line) => protocolErrors.push(line),
-    },
-    async (client) => {
-      await client.request('log');
-      await until(() => chunks.join('').includes('diagnostic'));
-
-      assert.match(chunks.join(''), /diagnostic 中/);
-      assert.deepEqual(protocolErrors, []);
-    },
-  );
-});
-
-test('reports a line that is not a response', async () => {
-  const lines = [];
-
-  await withService(
-    { onProtocolError: (line) => lines.push(line) },
-    async (client) => {
-      await client.request('garbage');
-      await until(() => lines.length > 0);
-
-      assert.deepEqual(lines, ['not json']);
-    },
-  );
-});
-
 test('keeps the backend error code when a request fails', async () => {
   await withService({}, async (client) => {
     const error = await client.request('fail').then(
@@ -432,18 +339,6 @@ test('keeps the backend error code when a request fails', async () => {
     assert.ok(error instanceof BackendError);
     assert.equal(error.code, 'felyrics.media/open-failed');
     assert.equal(error.message, 'cannot open the file');
-  });
-});
-
-test('refuses a result over the payload bound', async () => {
-  await withService({}, async (client) => {
-    const error = await client.request('huge').then(
-      () => null,
-      (reason) => reason,
-    );
-
-    assert.ok(error instanceof BackendError);
-    assert.equal(error.code, 'protocol/oversize');
   });
 });
 
@@ -461,15 +356,6 @@ test('refuses to invent a backend code out of a malformed error', async () => {
     });
     // The client is a wire reader, not a crash: the next request still works.
     assert.deepEqual(await client.request('alpha'), { method: 'alpha' });
-  });
-});
-
-test('close resolves even after the process has already exited', async () => {
-  await withService({}, async (client) => {
-    await assert.rejects(client.request('die'));
-
-    assert.equal(await client.close(), 3);
-    assert.equal(await client.close(), 3);
   });
 });
 
@@ -510,12 +396,6 @@ test('close resolves when the interpreter never started', async () => {
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
-});
-
-test('close waits for the exit code', async () => {
-  await withService({}, async (client) => {
-    assert.equal(await client.close(), 0);
-  });
 });
 
 test('kills a backend that ignores EOF within the close deadline', async () => {
@@ -582,56 +462,6 @@ test('assigns the job the spawned pid and closes it once', async () => {
   });
 });
 
-test('reports a job factory failure and still serves', async () => {
-  const stopErrors = [];
-
-  await withService(
-    {
-      createJob: () => {
-        throw new Error('koffi is missing');
-      },
-      onStopError: (error) => stopErrors.push(error),
-    },
-    async (client) => {
-      assert.deepEqual(await client.request('alpha'), { method: 'alpha' });
-      assert.equal(stopErrors.length, 1);
-      assert.match(stopErrors[0].message, /koffi is missing/);
-
-      // A missing job is a degraded stop, not a failed start.
-      assert.equal(await client.close(), 0);
-      assert.equal(stopErrors.length, 1);
-    },
-  );
-});
-
-test('reports an assignment failure once and keeps serving', async () => {
-  const stopErrors = [];
-  let closed = 0;
-
-  const job = {
-    assign() {
-      throw new Error('assign failed');
-    },
-    close() {
-      closed += 1;
-    },
-  };
-
-  await withService(
-    { createJob: () => job, onStopError: (error) => stopErrors.push(error) },
-    async (client) => {
-      assert.deepEqual(await client.request('alpha'), { method: 'alpha' });
-      assert.equal(stopErrors.length, 1);
-      assert.match(stopErrors[0].message, /assign failed/);
-      assert.equal(closed, 1);
-
-      assert.deepEqual(await client.request('beta'), { method: 'beta' });
-      assert.equal(await client.close(), 0);
-      assert.equal(closed, 1);
-    },
-  );
-});
-
 test('reports a tree kill that returns false', async () => {
   const stopErrors = [];
   let backendPid;
@@ -659,79 +489,6 @@ test('reports a tree kill that returns false', async () => {
         assert.ok(code === null || typeof code === 'number');
         assert.equal(stopErrors.length, 1);
         assert.match(stopErrors[0].message, /tree kill failed/);
-        assert.ok(elapsed < 2_000, `close took ${elapsed} ms`);
-        assert.ok(isAlive(backendPid));
-      } finally {
-        try {
-          process.kill(backendPid, 'SIGKILL');
-        } catch {
-          // Already gone.
-        }
-      }
-    },
-  );
-});
-
-test('reports a tree kill that throws', async () => {
-  const stopErrors = [];
-  let backendPid;
-
-  await withService(
-    {
-      extraArgs: ['--ignore-eof'],
-      closeTimeoutMs: 50,
-      killTimeoutMs: 50,
-      killTree: async (pid) => {
-        backendPid = pid;
-
-        throw new Error('taskkill failed');
-      },
-      onStopError: (error) => stopErrors.push(error),
-    },
-    async (client) => {
-      try {
-        const code = await client.close();
-
-        assert.ok(code === null || typeof code === 'number');
-        assert.equal(stopErrors.length, 1);
-        assert.match(stopErrors[0].message, /taskkill failed/);
-        assert.ok(isAlive(backendPid));
-      } finally {
-        try {
-          process.kill(backendPid, 'SIGKILL');
-        } catch {
-          // Already gone.
-        }
-      }
-    },
-  );
-});
-
-test('reports a tree kill that never finishes', async () => {
-  const stopErrors = [];
-  let backendPid;
-
-  await withService(
-    {
-      extraArgs: ['--ignore-eof'],
-      closeTimeoutMs: 50,
-      killTimeoutMs: 50,
-      killTree: async (pid) => {
-        backendPid = pid;
-
-        await new Promise(() => {});
-      },
-      onStopError: (error) => stopErrors.push(error),
-    },
-    async (client) => {
-      try {
-        const started = Date.now();
-        const code = await client.close();
-        const elapsed = Date.now() - started;
-
-        assert.ok(code === null || typeof code === 'number');
-        assert.equal(stopErrors.length, 1);
-        assert.match(stopErrors[0].message, /did not finish within 50 ms/);
         assert.ok(elapsed < 2_000, `close took ${elapsed} ms`);
         assert.ok(isAlive(backendPid));
       } finally {

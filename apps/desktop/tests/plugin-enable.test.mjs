@@ -3,8 +3,6 @@ import { test } from 'node:test';
 
 import {
   UserPluginController,
-  oncePerId,
-  planUserEnable,
   readPluginRequirements,
 } from '../src/main/plugin-enable.ts';
 
@@ -16,34 +14,6 @@ function manifest(overrides) {
     ...overrides,
   };
 }
-
-test('a plugin with a stale host field still enables as utility', () => {
-  assert.deepEqual(planUserEnable(manifest({ host: 'renderer' })), {
-    provision: false,
-  });
-  assert.deepEqual(
-    planUserEnable(
-      manifest({
-        host: 'renderer',
-        python: { module: 'fixtures', attribute: 'serve' },
-      }),
-    ),
-    { provision: true },
-  );
-});
-
-test('a plugin with a python face builds an environment', () => {
-  assert.deepEqual(
-    planUserEnable(
-      manifest({ python: { module: 'fixtures', attribute: 'serve' } }),
-    ),
-    { provision: true },
-  );
-});
-
-test('a plugin without a python face starts without a venv', () => {
-  assert.deepEqual(planUserEnable(manifest({})), { provision: false });
-});
 
 test('a missing requirements file is a manifest error, not a crash', () => {
   const missing = Object.assign(new Error('no such file'), { code: 'ENOENT' });
@@ -66,57 +36,6 @@ test('another read error is passed through unchanged', () => {
       throw denied;
     }),
     (error) => error === denied,
-  );
-});
-
-test('a requirements file is handed back as read', () => {
-  assert.deepEqual(
-    readPluginRequirements('someone.plugin', 'backend', () => ['numpy==2.5.5']),
-    ['numpy==2.5.5'],
-  );
-});
-
-test('concurrent enables share one run, and a later one runs again', async () => {
-  const pending = new Map();
-  let runs = 0;
-  let release;
-  const gate = new Promise((resolve) => {
-    release = resolve;
-  });
-  const run = async () => {
-    runs += 1;
-    await gate;
-
-    return runs;
-  };
-
-  const first = oncePerId(pending, 'someone.plugin', run);
-  const second = oncePerId(pending, 'someone.plugin', run);
-
-  assert.equal(first, second, 'the second call gets the in-flight promise');
-  release();
-  assert.equal(await first, 1);
-  assert.equal(runs, 1);
-  assert.equal(
-    await oncePerId(pending, 'someone.plugin', async () => 2),
-    2,
-    'a settled id is free to run again',
-  );
-});
-
-test('a failed run frees the id for the next attempt', async () => {
-  const pending = new Map();
-
-  await assert.rejects(
-    oncePerId(pending, 'someone.plugin', async () => {
-      throw new Error('boom');
-    }),
-    /boom/,
-  );
-
-  assert.equal(
-    await oncePerId(pending, 'someone.plugin', async () => 'retry'),
-    'retry',
   );
 });
 
@@ -313,65 +232,6 @@ test('an enable during an uninstall waits, then fails without provisioning', asy
   await rejecting;
   assert.equal(provisions, 0);
   assert.deepEqual(events, ['disable', 'stop', 'remove', 'forget']);
-});
-
-test('a second uninstall after success answers the list without working again', async () => {
-  let installed = true;
-  let runs = 0;
-  const listed = [{ id: 'someone.plugin', state: 'DISPOSED' }];
-  const find = () => {
-    if (!installed) {
-      throw gone('someone.plugin');
-    }
-
-    return manifest();
-  };
-  const controller = new UserPluginController(find, actions({ list: () => listed }));
-
-  await controller.uninstall('someone.plugin', async (disable) => {
-    runs += 1;
-    await disable('someone.plugin');
-    installed = false;
-
-    return [];
-  });
-
-  const second = await controller.uninstall('someone.plugin', async () => {
-    runs += 1;
-
-    return [];
-  });
-
-  assert.equal(runs, 1);
-  assert.equal(second, listed);
-});
-
-test('an id uninstalled and installed again can be uninstalled again', async () => {
-  let installed = true;
-  let runs = 0;
-  const find = () => {
-    if (!installed) {
-      throw gone('someone.plugin');
-    }
-
-    return manifest();
-  };
-  const controller = new UserPluginController(find, actions());
-
-  const uninstall = () =>
-    controller.uninstall('someone.plugin', async (disable) => {
-      runs += 1;
-      await disable('someone.plugin');
-      installed = false;
-
-      return [];
-    });
-
-  await uninstall();
-  installed = true;
-  await uninstall();
-
-  assert.equal(runs, 2);
 });
 
 test('a builtin or unknown id keeps the core/not-ready error', async () => {

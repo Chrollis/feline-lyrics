@@ -38,10 +38,11 @@ test('points the uv scratch variables at the injected temp directory', () => {
   assert.equal(env.TMPDIR, uvDirs.tempDir);
 });
 
-test('drops pip and python variables from the parent process', () => {
+test('drops pip and python variables from the parent process, case-folded', () => {
   const env = buildEnv(dirs, {
     PATH: 'C:\\bin',
     PIP_INDEX_URL: 'https://example.com',
+    pip_index_url: 'https://x',
     PYTHONPATH: 'C:\\leak',
     PYTHONHOME: 'C:\\python',
     PYTHONUSERBASE: 'C:\\user',
@@ -49,17 +50,12 @@ test('drops pip and python variables from the parent process', () => {
   });
 
   assert.equal(env.PIP_INDEX_URL, undefined);
+  assert.equal(env.pip_index_url, undefined);
   assert.equal(env.PYTHONPATH, undefined);
   assert.equal(env.PYTHONHOME, undefined);
   assert.equal(env.PYTHONUSERBASE, undefined);
   assert.equal(env.VIRTUAL_ENV, undefined);
   assert.equal(env.PATH, 'C:\\bin');
-});
-
-test('drops a lower-case pip variable too', () => {
-  const env = buildEnv(dirs, { PATH: 'C:\\bin', pip_index_url: 'https://x' });
-
-  assert.equal(env.pip_index_url, undefined);
 });
 
 test('keeps exactly the parent keys it does not deny', () => {
@@ -80,12 +76,4 @@ test('keeps exactly the parent keys it does not deny', () => {
     'TMP',
     'TMPDIR',
   ]);
-});
-
-test('does not mutate the parent environment', () => {
-  const base = { PYTHONPATH: 'C:\\leak' };
-
-  buildEnv(dirs, base);
-
-  assert.equal(base.PYTHONPATH, 'C:\\leak');
 });

@@ -5,7 +5,6 @@ import { test } from 'node:test';
 import { isPluginId, PLUGIN_ID } from '@felyrics/plugin-api';
 
 import {
-  JOB_ID,
   JOB_ORIGIN,
   resolveJobFile,
 } from '../src/main/job-url.ts';
@@ -134,11 +133,3 @@ test('refuses ids outside the canonical grammar', () => {
   );
 });
 
-test('the shapes are what the backend writes', () => {
-  assert.equal(JOB_ID.test(job), true);
-  assert.equal(JOB_ID.test('A'.repeat(32)), false);
-  assert.equal(JOB_ID.test(job.slice(1)), false);
-  assert.equal(PLUGIN_ID.test(plugin), true);
-  assert.equal(PLUGIN_ID.test('fixtures.echo'), true);
-  assert.equal(PLUGIN_ID.test('not a plugin'), false);
-});

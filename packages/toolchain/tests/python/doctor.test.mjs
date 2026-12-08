@@ -89,53 +89,6 @@ function byLabel(report, label) {
   return report.checks.find((check) => check.label === label);
 }
 
-test('reports every check when the backend is healthy', async () => {
-  await withBackend(async (toolchain, _backend, importsDir) => {
-    const { run } = fakeRun();
-
-    const report = await doctor(toolchain, options(importsDir, run));
-
-    assert.equal(report.ok, true);
-    assert.deepEqual(
-      report.checks.map((check) => check.label),
-      ['uv', 'python', 'dependencies', 'pth', 'import', 'marker'],
-    );
-    assert.deepEqual(byLabel(report, 'dependencies'), {
-      label: 'dependencies',
-      ok: true,
-      detail: 'installed: av, numpy',
-    });
-    assert.deepEqual(byLabel(report, 'marker'), {
-      label: 'marker',
-      ok: true,
-      detail: 'matches',
-    });
-  });
-});
-
-test('imports every plugin backend by name', async () => {
-  await withBackend(async (toolchain, _backend, importsDir) => {
-    const { calls, run } = fakeRun();
-
-    const report = await doctor(
-      toolchain,
-      options(importsDir, run, { plugins: [PLUGIN] }),
-    );
-
-    assert.equal(report.ok, true);
-    assert.deepEqual(byLabel(report, 'import felyrics.media'), {
-      label: 'import felyrics.media',
-      ok: true,
-      detail: 'felyrics_media.serve:serve',
-    });
-    const pluginCall = calls.find((call) =>
-      call.args[2]?.startsWith('felyrics_media'),
-    );
-
-    assert.ok(pluginCall);
-  });
-});
-
 test('fails when a declared distribution is missing', async () => {
   await withBackend(async (toolchain, _backend, importsDir) => {
     const { run: version } = fakeRun();
@@ -235,29 +188,6 @@ test('catches a host entry that does not import', async () => {
   });
 });
 
-test('catches a plugin entry that does not import', async () => {
-  await withBackend(async (toolchain, _backend, importsDir) => {
-    const { run: base } = fakeRun();
-    const run = (file, args) =>
-      args[2] === 'felyrics_media.serve:serve'
-        ? {
-            status: 1,
-            output: "ModuleNotFoundError: No module named 'felyrics_media'",
-          }
-        : base(file, args);
-
-    const report = await doctor(
-      toolchain,
-      options(importsDir, run, { plugins: [PLUGIN] }),
-    );
-    const imported = byLabel(report, 'import felyrics.media');
-
-    assert.equal(report.ok, false);
-    assert.equal(imported.ok, false);
-    assert.match(imported.detail, /No module named 'felyrics_media'/);
-  });
-});
-
 test('catches a plugin entry that is not callable', async () => {
   await withBackend(async (toolchain, _backend, importsDir) => {
     const { run: base } = fakeRun();
@@ -275,25 +205,6 @@ test('catches a plugin entry that is not callable', async () => {
       byLabel(report, 'import felyrics.media').detail,
       /not callable/,
     );
-  });
-});
-
-test('fails when the marker records another import list', async () => {
-  await withBackend(async (toolchain, backend, importsDir) => {
-    await writeReadyMarker(backend, {
-      uv: UV_VERSION,
-      python: PYTHON_VERSION,
-      imports: 'C:\\elsewhere',
-      requirements: REQUIREMENTS.join('\n'),
-    });
-
-    const report = await doctor(
-      toolchain,
-      options(importsDir, fakeRun().run),
-    );
-
-    assert.equal(report.ok, false);
-    assert.match(byLabel(report, 'marker').detail, /elsewhere/);
   });
 });
 

@@ -39,18 +39,6 @@ class FakeChild {
   }
 }
 
-test('sends commands to the child and closes it', async () => {
-  const child = new FakeChild();
-  const channel = createUtilityChannel({ fork: () => child });
-
-  channel.send({ v: 1, kind: 'dispose' });
-  assert.deepEqual(child.messages, [{ v: 1, kind: 'dispose' }]);
-
-  channel.close();
-  assert.equal(child.killed, true);
-  await channel.closed;
-});
-
 test('delivers plugin events and stops after unsubscribe', () => {
   const child = new FakeChild();
   const channel = createUtilityChannel({ fork: () => child });

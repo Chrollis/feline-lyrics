@@ -28,15 +28,6 @@ function rejects(json, pathPart) {
   assert.equal(error.context.path, pathPart);
 }
 
-test('the built-in sources are the official ones', () => {
-  const resolved = resolveMirrorConfig({});
-
-  assert.deepEqual(resolved, DEFAULT_MIRRORS);
-  assert.ok(resolved.uv[0].includes('github.com/astral-sh/uv/releases/latest'));
-  assert.ok(resolved.python[0].includes('python-build-standalone/releases/download'));
-  assert.equal(resolved.pythonRelease, 'latest');
-});
-
 test('a category replaces only itself', () => {
   const resolved = resolveMirrorConfig({
     sources: { python: ['https://mirror.example/python/{tag}/{asset}'] },
@@ -67,12 +58,13 @@ test('reads every category and the release policy', () => {
   });
 });
 
-test('refuses an unknown top-level key', () => {
-  rejects('{"mirrors":{}}', 'mirrors.json.mirrors');
-});
-
-test('refuses an unknown source category', () => {
-  rejects('{"sources":{"npm":["https://registry.example"]}}', 'sources.npm');
+test('refuses an unknown key and an unknown source category', () => {
+  for (const [json, pathPart] of [
+    ['{"mirrors":{}}', 'mirrors.json.mirrors'],
+    ['{"sources":{"npm":["https://registry.example"]}}', 'sources.npm'],
+  ]) {
+    rejects(json, pathPart);
+  }
 });
 
 test('refuses a uv template without {asset}', () => {

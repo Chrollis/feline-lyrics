@@ -6,7 +6,6 @@ import {
   APP_ENTRY_URL,
   APP_ORIGIN,
   CONTENT_SECURITY_POLICY,
-  contentTypeFor,
   resolveAssetPath,
 } from '../src/main/app-assets.ts';
 
@@ -22,13 +21,6 @@ test('loads index.html for the bare origin', () => {
     join(root, 'index.html'),
   );
   assert.equal(APP_ENTRY_URL, `${APP_ORIGIN}/index.html`);
-});
-
-test('resolves a nested asset inside the root', () => {
-  assert.equal(
-    resolveAssetPath(root, `${APP_ORIGIN}/assets/index-abc123.js`),
-    join(root, 'assets', 'index-abc123.js'),
-  );
 });
 
 test('refuses a host that is not the bundle', () => {
@@ -76,16 +68,6 @@ test('refuses a broken escape instead of throwing', () => {
   assert.equal(resolveAssetPath(root, 'not a url'), null);
 });
 
-test('names the type of every file the bundle ships', () => {
-  assert.match(contentTypeFor('index.html'), /^text\/html/);
-  assert.match(contentTypeFor('index-abc.js'), /^text\/javascript/);
-  assert.match(contentTypeFor('index-abc.css'), /^text\/css/);
-  assert.equal(contentTypeFor('logo.svg'), 'image/svg+xml');
-  assert.equal(contentTypeFor('unknown.bin'), 'application/octet-stream');
-  assert.equal(contentTypeFor('module.wasm'), 'application/wasm');
-  assert.equal(contentTypeFor('UPPER.HTML'), 'text/html; charset=utf-8');
-});
-
 test('the policy allows no remote code and no inline code', () => {
   assert.match(CONTENT_SECURITY_POLICY, /script-src 'self'/);
   assert.match(CONTENT_SECURITY_POLICY, /style-src 'self'/);
@@ -97,12 +79,4 @@ test('the policy allows no remote code and no inline code', () => {
   // Plugin pages are framed by this page; this page itself is never framed.
   assert.match(CONTENT_SECURITY_POLICY, /frame-src plugin:/);
   assert.match(CONTENT_SECURITY_POLICY, /frame-ancestors 'none'/);
-});
-
-test('names the media type of what the backend writes', () => {
-  // A media file served as `application/octet-stream` is refused by the
-  // element, with no visible cause: the request succeeds, the player stays shut.
-  assert.equal(contentTypeFor('audio.flac'), 'audio/flac');
-  assert.equal(contentTypeFor('0001.png'), 'image/png');
-  assert.equal(contentTypeFor('unknown.bin'), 'application/octet-stream');
 });

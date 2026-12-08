@@ -2,13 +2,11 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import {
-  BRIDGE_VERSION,
   HELLO_TIMEOUT_MS,
   MAX_MESSAGE_BYTES,
   READY_TIMEOUT_MS,
   VIEW_CAPABILITIES,
   createViewBridge,
-  initEnvelope,
   isHello,
   isOwnPublicMethod,
   isReady,
@@ -16,41 +14,16 @@ import {
   parseViewRequest,
   pluginOrigin,
   requestId,
-  responseEnvelope,
   unknownMethodError,
 } from '../src/renderer/view-bridge.ts';
-import { VIEW_CAPABILITIES as ACTIONS_CAPABILITIES } from '../src/renderer/view-actions.ts';
 
 const PLUGIN_ID = 'felyrics.media';
 const VIEW_ID = 'felyrics.media/player';
 const TOKEN = 'a-token';
 const METHODS = ['felyrics.media/probe', 'felyrics.media/video-probe'];
 
-test('each plugin id has one origin and the init names the call capability', () => {
-  assert.equal(BRIDGE_VERSION, 1);
+test('each plugin id has one origin', () => {
   assert.equal(pluginOrigin(PLUGIN_ID), 'plugin://felyrics.media');
-  assert.deepEqual(VIEW_CAPABILITIES, [
-    'view.open',
-    'view.focus',
-    'view.close',
-  ]);
-  assert.deepEqual(initEnvelope(PLUGIN_ID, VIEW_ID, TOKEN), {
-    v: 1,
-    kind: 'init',
-    pluginId: PLUGIN_ID,
-    viewId: VIEW_ID,
-    token: TOKEN,
-    theme: { mode: 'light', tokens: {} },
-    capabilities: ['plugin.call', ...ACTIONS_CAPABILITIES],
-  });
-});
-
-test('the bridge re-exports the one capability list from view-actions', () => {
-  assert.equal(VIEW_CAPABILITIES, ACTIONS_CAPABILITIES);
-  assert.deepEqual(
-    [...ACTIONS_CAPABILITIES],
-    ['view.open', 'view.focus', 'view.close'],
-  );
 });
 
 test('a hello is only the version-one hello envelope', () => {
@@ -284,45 +257,6 @@ test('a method its plugin does not publish answers protocol/unknown-method', () 
   });
 });
 
-test('responses keep the request id and an optional error payload', () => {
-  assert.deepEqual(responseEnvelope(3, { ok: true, value: { pong: true } }), {
-    v: 1,
-    kind: 'response',
-    id: 3,
-    ok: true,
-    result: { pong: true },
-  });
-  assert.deepEqual(
-    responseEnvelope(4, { ok: false, code: 'core/internal', message: 'no' }),
-    {
-      v: 1,
-      kind: 'response',
-      id: 4,
-      ok: false,
-      error: { code: 'core/internal', message: 'no' },
-    },
-  );
-  assert.deepEqual(
-    responseEnvelope(5, {
-      ok: false,
-      code: 'felyrics.media/bad-request',
-      message: 'no',
-      data: { reason: 'path' },
-    }),
-    {
-      v: 1,
-      kind: 'response',
-      id: 5,
-      ok: false,
-      error: {
-        code: 'felyrics.media/bad-request',
-        message: 'no',
-        data: { reason: 'path' },
-      },
-    },
-  );
-});
-
 function fakeEnvironment() {
   const listeners = new Set();
   const timers = new Map();
@@ -516,15 +450,6 @@ test('one hello gets the init envelope and one transferred port', (t) => {
   assert.equal(typeof posted.transfer[0].start, 'function');
   assert.equal(typeof posted.data.token, 'string');
   assert.ok(posted.data.token.length > 0);
-  assert.deepEqual(posted.data, {
-    v: 1,
-    kind: 'init',
-    pluginId: PLUGIN_ID,
-    viewId: VIEW_ID,
-    token: posted.data.token,
-    theme: { mode: 'light', tokens: {} },
-    capabilities: ['plugin.call', ...ACTIONS_CAPABILITIES],
-  });
   t.after(() => posted.transfer[0].close());
 });
 

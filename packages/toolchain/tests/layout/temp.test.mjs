@@ -174,31 +174,54 @@ test('refuses a non-empty explicit root without a marker', async () => {
   }
 });
 
-test('clearing a missing root is a no-op', async () => {
-  const parent = mkdtempSync(join(tmpdir(), 'felyrics-clear-'));
-  const missing = join(parent, 'missing');
+test('every cleanup tolerates a missing root and an empty one', async () => {
+  const clearParent = mkdtempSync(join(tmpdir(), 'felyrics-clear-'));
+  const missingRoot = join(clearParent, 'missing');
+  const emptyRoot = join(clearParent, 'scratch');
+  const legacyParent = mkdtempSync(join(tmpdir(), 'felyrics-legacy-'));
+  const missingLegacy = join(legacyParent, 'missing');
+  const emptyLegacy = join(legacyParent, 'temp');
+  const staleParent = mkdtempSync(join(tmpdir(), 'felyrics-stale-'));
+  const missingStale = join(staleParent, 'missing');
+  const residueParent = mkdtempSync(join(tmpdir(), 'felyrics-residue-'));
+  const missingBase = join(residueParent, 'missing');
+
+  mkdirSync(emptyRoot);
+  mkdirSync(emptyLegacy);
 
   try {
-    await clearTempDir(missing);
-    assert.equal(existsSync(missing), false);
+    await clearTempDir(missingRoot);
+    assert.equal(existsSync(missingRoot), false);
+
+    await clearTempDir(emptyRoot);
+    assert.deepEqual(readdirSync(emptyRoot), [MARKER]);
+
+    assert.deepEqual(await clearLegacyTempEntries(missingLegacy), []);
+    assert.equal(existsSync(missingLegacy), false);
+
+    assert.deepEqual(await clearLegacyTempEntries(emptyLegacy), []);
+    assert.deepEqual(readdirSync(emptyLegacy), []);
+
+    assert.deepEqual(await clearStaleTempEntries(missingStale), []);
+    assert.equal(existsSync(missingStale), false);
+
+    const residue = await cleanTempResidue(missingBase);
+
+    assert.equal(residue.cliRoot, tempRoleRoot(missingBase, 'cli'));
+    assert.deepEqual(residue.cleaned, []);
+    assert.deepEqual(residue.legacy, []);
+    assert.equal(existsSync(missingBase), false);
   } finally {
-    rmSync(parent, { recursive: true, force: true });
+    for (const parent of [
+      clearParent,
+      legacyParent,
+      staleParent,
+      residueParent,
+    ]) {
+      rmSync(parent, { recursive: true, force: true });
+    }
   }
 });
-
-test('clearing an empty root adopts it with a marker', async () => {
-  const parent = mkdtempSync(join(tmpdir(), 'felyrics-clear-'));
-  const root = join(parent, 'scratch');
-  mkdirSync(root);
-
-  try {
-    await clearTempDir(root);
-    assert.deepEqual(readdirSync(root), [MARKER]);
-  } finally {
-    rmSync(parent, { recursive: true, force: true });
-  }
-});
-
 test('clearing an owned root removes entries and keeps the marker', async () => {
   const parent = mkdtempSync(join(tmpdir(), 'felyrics-clear-'));
   const root = join(parent, 'scratch');
@@ -236,12 +259,6 @@ test('clearing an unowned root rejects and deletes nothing', async () => {
   }
 });
 
-test('names a role directory under the temp base', () => {
-  const base = join(tmpdir(), 'felyrics-base');
-
-  assert.equal(tempRoleRoot(base, 'app'), join(base, 'app'));
-  assert.equal(tempRoleRoot(base, 'cli'), join(base, 'cli'));
-});
 
 test('ensures a missing base root by adopting it', async () => {
   const parent = mkdtempSync(join(tmpdir(), 'felyrics-ensure-'));
@@ -420,30 +437,6 @@ test('clears only legacy temp entries and keeps roles, marker and unknown entrie
   }
 });
 
-test('clearing legacy entries under a missing root is a no-op', async () => {
-  const parent = mkdtempSync(join(tmpdir(), 'felyrics-legacy-'));
-  const missing = join(parent, 'missing');
-
-  try {
-    assert.deepEqual(await clearLegacyTempEntries(missing), []);
-    assert.equal(existsSync(missing), false);
-  } finally {
-    rmSync(parent, { recursive: true, force: true });
-  }
-});
-
-test('clearing legacy entries under an empty root leaves it empty', async () => {
-  const parent = mkdtempSync(join(tmpdir(), 'felyrics-legacy-'));
-  const root = join(parent, 'temp');
-  mkdirSync(root);
-
-  try {
-    assert.deepEqual(await clearLegacyTempEntries(root), []);
-    assert.deepEqual(readdirSync(root), []);
-  } finally {
-    rmSync(parent, { recursive: true, force: true });
-  }
-});
 
 test('clearing legacy entries refuses a root without a marker', async () => {
   const parent = mkdtempSync(join(tmpdir(), 'felyrics-legacy-'));
@@ -461,29 +454,6 @@ test('clearing legacy entries refuses a root without a marker', async () => {
       return true;
     });
     assert.deepEqual(readdirSync(root).sort(), ['felyrics-old', 'keep.txt']);
-  } finally {
-    rmSync(parent, { recursive: true, force: true });
-  }
-});
-
-test('returns the removed legacy entries sorted by name', async () => {
-  const parent = mkdtempSync(join(tmpdir(), 'felyrics-legacy-'));
-  const root = join(parent, 'temp');
-  mkdirSync(root);
-  writeFileSync(join(root, MARKER), '');
-  writeFileSync(join(root, 'provision-z'), 'x');
-  writeFileSync(join(root, 'felyrics-b'), 'x');
-  writeFileSync(join(root, 'plugin-env-a'), 'x');
-  writeFileSync(join(root, 'felyrics-a'), 'x');
-
-  try {
-    assert.deepEqual(await clearLegacyTempEntries(root), [
-      'felyrics-a',
-      'felyrics-b',
-      'plugin-env-a',
-      'provision-z',
-    ]);
-    assert.deepEqual(readdirSync(root), [MARKER]);
   } finally {
     rmSync(parent, { recursive: true, force: true });
   }
@@ -576,18 +546,6 @@ test('leaves the marker, role directories and unknown entries alone', async () =
       'cli',
       'notes.txt',
     ]);
-  } finally {
-    rmSync(parent, { recursive: true, force: true });
-  }
-});
-
-test('clearing stale entries under a missing root is a no-op', async () => {
-  const parent = mkdtempSync(join(tmpdir(), 'felyrics-stale-'));
-  const missing = join(parent, 'missing');
-
-  try {
-    assert.deepEqual(await clearStaleTempEntries(missing), []);
-    assert.equal(existsSync(missing), false);
   } finally {
     rmSync(parent, { recursive: true, force: true });
   }
@@ -702,22 +660,6 @@ test('cleanTempResidue refuses an unowned base before removing anything', async 
     assert.deepEqual(readdirSync(cli).sort(), [MARKER, 'felyrics-dead']);
     assert.equal(existsSync(join(base, MARKER)), false);
     assert.equal(existsSync(join(cli, 'felyrics-dead')), true);
-  } finally {
-    rmSync(parent, { recursive: true, force: true });
-  }
-});
-
-test('cleanTempResidue leaves a missing base missing', async () => {
-  const parent = mkdtempSync(join(tmpdir(), 'felyrics-residue-'));
-  const base = join(parent, 'missing');
-
-  try {
-    const residue = await cleanTempResidue(base);
-
-    assert.equal(residue.cliRoot, tempRoleRoot(base, 'cli'));
-    assert.deepEqual(residue.cleaned, []);
-    assert.deepEqual(residue.legacy, []);
-    assert.equal(existsSync(base), false);
   } finally {
     rmSync(parent, { recursive: true, force: true });
   }

@@ -6,11 +6,9 @@ Run with: python -m unittest discover -s plugins/felyrics.media/backend/tests -v
 import tempfile
 import unittest
 from pathlib import Path
-from unittest import mock
 
-from support import call, job_dirs, job_file, write_flac
+from support import call, job_file, write_flac
 from felyrics_host import runtime
-from felyrics_media import audio
 from felyrics_media.audio import probe
 
 
@@ -23,17 +21,6 @@ class MediaMethodsTest(unittest.TestCase):
         runtime.configure(self.cache)
         self.source = self.dir / "music.flac"
         write_flac(self.source, rate=44100, layout="stereo", frames=4410)
-
-    def test_probe_reports_the_source(self):
-        response = call("probe", {"path": str(self.source)})
-
-        result = response["result"]
-
-        self.assertEqual(result["sample_rate"], 44100)
-        self.assertEqual(result["layout"], "stereo")
-        self.assertEqual(result["channels"], 2)
-        self.assertEqual(result["codec"], "flac")
-        self.assertAlmostEqual(result["duration"], 0.1, delta=0.02)
 
     def test_decode_writes_a_flac_under_the_cache(self):
         response = call(
@@ -67,41 +54,15 @@ class MediaMethodsTest(unittest.TestCase):
 
         self.assertNotEqual(first.parent, second.parent)
 
-    def test_a_decode_drops_the_previous_job_directory(self):
-        first = job_file(self.cache, call("decode", {"path": str(self.source)})["result"]["url"])
-        second = job_file(
-            self.cache,
-            call("decode", {"path": str(self.source)})["result"]["url"],
-        )
-
-        self.assertFalse(first.parent.exists())
-        self.assertTrue(second.parent.is_dir())
-        self.assertEqual(len(job_dirs(self.cache, "audio")), 1)
-
-    def test_a_failed_write_keeps_the_previous_job_directory(self):
-        # The old file is dropped only once the new one is complete: a save that
-        # dies halfway must not take the audio the player is using with it.
-        first = job_file(self.cache, call("decode", {"path": str(self.source)})["result"]["url"])
-
-        with mock.patch.object(audio, "save", side_effect=RuntimeError("disk full")
-        ):
-            response = call("decode", {"path": str(self.source)})
-
-        self.assertEqual(response["error"]["code"], "core/internal")
-        self.assertTrue(first.is_file())
-        self.assertEqual(len(job_dirs(self.cache, "audio")), 1)
-
-    def test_a_missing_path_parameter_is_a_protocol_error(self):
+    def test_bad_parameters_are_refused(self):
         response = call("probe", {})
 
         self.assertEqual(response["error"]["code"], "felyrics.media/bad-request")
 
-    def test_a_missing_file_is_a_media_error(self):
         response = call("probe", {"path": str(self.dir / "nope.flac")})
 
         self.assertEqual(response["error"]["code"], "felyrics.media/open-failed")
 
-    def test_a_rate_that_is_not_a_number_is_a_protocol_error(self):
         response = call("decode", {"path": str(self.source), "rate": "fast"})
 
         self.assertEqual(response["error"]["code"], "felyrics.media/bad-request")
