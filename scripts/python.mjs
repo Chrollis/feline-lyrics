@@ -14,7 +14,7 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
 // The host is a native dependency: its backend is not a plugin and never appears
 // under a plugin root, so only the checkout can name it.
-const hostBackend = join(root, 'packages', 'host', 'backend');
+const hostBackend = join(root, 'apps', 'desktop', 'backend');
 const pluginsRoot = join(root, 'plugins');
 
 // Optional: the checkout's own mirror list. The app keeps its file in userData;

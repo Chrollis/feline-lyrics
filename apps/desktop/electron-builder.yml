@@ -27,7 +27,7 @@ asarUnpack:
 npmRebuild: false
 
 extraResources:
-  - from: ../../packages/host/backend
+  - from: backend
     to: host/backend
     filter:
       - "**/*"

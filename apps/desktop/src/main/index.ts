@@ -1,5 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, net, shell, utilityProcess } from 'electron';
-import type { OpenDialogOptions } from 'electron';
+import { app, dialog, ipcMain, net, shell, utilityProcess } from 'electron';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 
@@ -19,12 +18,12 @@ import {
   asResult,
   parsePluginCall,
   pluginIdFromRequest,
-} from './plugin-ipc.js';
-import { mergePluginList } from './plugin-list.js';
+} from './plugin/ipc.js';
+import { mergePluginList } from './plugin/list.js';
 import {
   UserPluginController,
   readPluginRequirements,
-} from './plugin-enable.js';
+} from './plugin/enable.js';
 import {
   clearStaleTempEntries,
   clearTempDir,
@@ -37,18 +36,17 @@ import {
   type ReadyMarker,
   type ResolvedMirrorConfig,
 } from '@felyrics/toolchain';
-import { APP_ENTRY_URL, APP_ORIGIN } from './app-assets.js';
-import {
-  guardShellContents,
-  type ShellNavigationOrigins,
-} from './navigation-guard.js';
+import { APP_ENTRY_URL } from './protocol/app-assets.js';
+import { pickFile } from './shell/dialog.js';
+import { pluginFrameOrigin, shellNavigationOrigins } from './shell/origins.js';
+import { createShellWindows } from './shell/window.js';
 import {
   registerAppScheme,
   registerPluginScheme,
   serveAppProtocol,
   servePluginProtocol,
-} from './app-protocol.js';
-import type { PluginPackage } from './plugin-protocol.js';
+} from './protocol/app-protocol.js';
+import type { PluginPackage } from './protocol/plugin-protocol.js';
 import {
   addUserBackend,
   callBackend,
@@ -61,25 +59,25 @@ import {
   resolvePaths,
   shutdownBackend,
   stopPluginBackend,
-} from './backend.js';
-import { restartBuiltinHosts, shutdownHosts } from './plugin-boot.js';
+} from './backend/backend.js';
+import { restartBuiltinHosts, shutdownHosts } from './plugin/boot.js';
 import type { PluginSummary } from '../preload/api.js';
-import { describeFailure, runStartup, type StartupStatus } from './startup.js';
+import { describeFailure, runStartup, type StartupStatus } from './launch/startup.js';
 import {
   beginStartup,
   settleStartup,
   withDeadline,
   type StartupAttempt,
-} from './startup-attempt.js';
-import { loadOrCreateMirrorConfig } from './mirror-config.js';
-import { installPickedPlugin } from './plugin-install-runtime.js';
-import { installPluginDirectory } from './plugin-install.js';
-import { removePluginFiles } from './plugin-uninstall.js';
-import { uninstallUserPlugin as uninstallUserPluginRuntime } from './plugin-uninstall-runtime.js';
-import { uninstallUserPluginRequest as uninstallUserPluginRequestAdapter } from './plugin-uninstall-adapter.js';
-import { createUninstallSources } from './plugin-uninstall-sources.js';
-import { createQuitController } from './quit.js';
-import { parseSelfTestArgs, runPackagedKoffiSmoke } from './self-test.js';
+} from './launch/startup-attempt.js';
+import { loadOrCreateMirrorConfig } from './launch/mirror-config.js';
+import { installPickedPlugin } from './plugin/install-runtime.js';
+import { installPluginDirectory } from './plugin/install.js';
+import { removePluginFiles } from './plugin/uninstall.js';
+import { uninstallUserPlugin as uninstallUserPluginRuntime } from './plugin/uninstall-runtime.js';
+import { uninstallUserPluginRequest as uninstallUserPluginRequestAdapter } from './plugin/uninstall-adapter.js';
+import { createUninstallSources } from './plugin/uninstall-sources.js';
+import { createQuitController } from './launch/quit.js';
+import { parseSelfTestArgs, runPackagedKoffiSmoke } from './launch/self-test.js';
 
 // A packaged self-test launch gets its own userData before the single-instance
 // lock, so it cannot focus or join a running Felyrics and leaves nothing behind
@@ -107,24 +105,14 @@ if (!locked) {
 /** Where the built renderer lives: `out/main/../renderer`. */
 const RENDERER_ROOT = join(import.meta.dirname, '../renderer');
 
-/**
- * The origins a shell window may stay on: the packaged page, plus the Vite dev
- * origin when one is announced. `null` means this run has no dev origin.
- */
-function shellNavigationOrigins(): ShellNavigationOrigins {
-  const rendererUrl = process.env['ELECTRON_RENDERER_URL'];
-  let devOrigin: string | null = null;
-
-  if (rendererUrl !== undefined && rendererUrl !== '') {
-    try {
-      devOrigin = new URL(rendererUrl).origin;
-    } catch {
-      devOrigin = null;
-    }
-  }
-
-  return { appOrigin: APP_ORIGIN, devOrigin };
-}
+/** The progress and main windows, owned by the shell module. */
+const windows = createShellWindows({
+  rendererRoot: RENDERER_ROOT,
+  preloadIndex: join(import.meta.dirname, '../preload/index.cjs'),
+  preloadBootstrap: join(import.meta.dirname, '../preload/bootstrap.cjs'),
+  entryUrl: APP_ENTRY_URL,
+  origins: shellNavigationOrigins,
+});
 
 /** The plugin host entry, built beside this file as `out/main/utility.js`. */
 const UTILITY_ENTRY = join(import.meta.dirname, 'utility.js');
@@ -151,8 +139,6 @@ let pluginFailures: readonly DiscoveryIssue[] = [];
 let discoveredPlugins: readonly DiscoveredPlugin[] = [];
 const builtinIds = new Set<string>();
 let startupMirrors: ResolvedMirrorConfig | null = null;
-let progressWindow: BrowserWindow | null = null;
-let mainWindow: BrowserWindow | null = null;
 let latestStatus: StartupStatus | null = null;
 let starting = false;
 /**
@@ -164,50 +150,7 @@ let currentAttempt: StartupAttempt<ReadyMarker> | null = null;
 function publishStatus(status: StartupStatus): void {
   latestStatus = status;
 
-  if (progressWindow !== null && !progressWindow.isDestroyed()) {
-    progressWindow.webContents.send('bootstrap:status', status);
-  }
-}
-
-/**
- * The startup window exists before any plugin does: it reports provisioning, and
- * the main window is not created until the environment verifies.
- */
-function createProgressWindow(): BrowserWindow {
-  const win = new BrowserWindow({
-    width: 480,
-    height: 360,
-    resizable: false,
-    minimizable: false,
-    fullscreenable: false,
-    show: false,
-    title: 'Felyrics',
-    webPreferences: {
-      preload: join(import.meta.dirname, '../preload/bootstrap.cjs'),
-      contextIsolation: true,
-      nodeIntegration: false,
-      sandbox: true,
-    },
-  });
-
-  guardShellContents(win.webContents, shellNavigationOrigins());
-
-  win.once('ready-to-show', () => {
-    win.show();
-  });
-  win.on('closed', () => {
-    progressWindow = null;
-  });
-
-  const rendererUrl = process.env['ELECTRON_RENDERER_URL'];
-
-  if (rendererUrl) {
-    void win.loadURL(`${rendererUrl}/bootstrap.html`);
-  } else {
-    void win.loadFile(join(RENDERER_ROOT, 'bootstrap.html'));
-  }
-
-  return win;
+  windows.sendStatus(status);
 }
 
 /** A dead proxy must not leave the progress window spinning forever. */
@@ -384,13 +327,7 @@ async function start(force = false): Promise<void> {
       throw error;
     }
 
-    // Create the main window before closing the progress window: a gap with no
-    // window would fire `window-all-closed` and quit the app mid-startup.
-    if (mainWindow === null) {
-      createWindow();
-    }
-
-    progressWindow?.destroy();
+    windows.promote();
   } catch (error) {
     // runStartup already reported the failure; the window stays open with the
     // Retry/Rebuild actions, so this is only for the terminal.
@@ -517,29 +454,6 @@ function activePluginPackages(): readonly PluginPackage[] {
       id: plugin.manifest.id,
       directory: plugin.manifest.directory,
     }));
-}
-
-/**
- * The origin a plugin page may be framed from: `null` when packaged, the dev
- * server's origin otherwise. A dev run that never announced its URL keeps the
- * wildcard-port form the contract allows.
- */
-function pluginDevOrigin(): string | null {
-  if (app.isPackaged) {
-    return null;
-  }
-
-  const rendererUrl = process.env['ELECTRON_RENDERER_URL'];
-
-  if (rendererUrl === undefined || rendererUrl === '') {
-    return 'http://localhost:*';
-  }
-
-  try {
-    return new URL(rendererUrl).origin;
-  } catch {
-    return 'http://localhost:*';
-  }
 }
 
 /** One public method call, validated before it reaches the lifecycle. */
@@ -714,61 +628,6 @@ async function shutdownPlugins(): Promise<void> {
   }
 }
 
-function createWindow(): void {
-  const win = new BrowserWindow({
-    width: 960,
-    height: 640,
-    minWidth: 720,
-    minHeight: 480,
-    show: false,
-    webPreferences: {
-      preload: join(import.meta.dirname, '../preload/index.cjs'),
-      contextIsolation: true,
-      nodeIntegration: false,
-      sandbox: true,
-    },
-  });
-
-  guardShellContents(win.webContents, shellNavigationOrigins());
-
-  mainWindow = win;
-  win.on('closed', () => {
-    mainWindow = null;
-  });
-
-  win.once('ready-to-show', () => {
-    win.show();
-  });
-
-  // The preload bridge is the renderer's only door to the backend, and a broken
-  // path to it fails silently: the page loads, every button throws on
-  // `undefined`. Say it once in the log instead of leaving it to the first click.
-  win.webContents.on('did-finish-load', () => {
-    void win.webContents
-      .executeJavaScript('typeof window.felyrics')
-      .then((kind: unknown) => {
-        if (kind !== 'object') {
-          console.error(
-            `the preload bridge is missing (window.felyrics is ${String(kind)})`,
-          );
-        }
-      })
-      .catch((error: unknown) => {
-        console.error('could not inspect the preload bridge', error);
-      });
-  });
-
-  const rendererUrl = process.env['ELECTRON_RENDERER_URL'];
-  if (rendererUrl) {
-    // `npm run dev`: Vite serves the page over http://localhost, where the
-    // `app://` policy does not apply and HMR works. Everything else loads the
-    // built page from our own origin.
-    void win.loadURL(rendererUrl);
-  } else {
-    void win.loadURL(APP_ENTRY_URL);
-  }
-}
-
 if (locked) {
   app.whenReady().then(async () => {
     if (selfTest !== null) {
@@ -783,30 +642,19 @@ if (locked) {
 
     serveAppProtocol(appRoots);
     servePluginProtocol(activePluginPackages, {
-      devOrigin: pluginDevOrigin(),
+      devOrigin: pluginFrameOrigin(app.isPackaged),
     });
 
-    progressWindow = createProgressWindow();
+    windows.createProgress();
     await start();
 
     app.on('activate', () => {
-      if (mainWindow === null && progressWindow === null) {
-        createWindow();
-      }
+      windows.activate();
     });
   });
 
   app.on('second-instance', () => {
-    const win = mainWindow ?? progressWindow;
-
-    if (win !== null) {
-      if (win.isMinimized()) {
-        win.restore();
-      }
-
-      win.show();
-      win.focus();
-    }
+    windows.raiseFocused();
   });
 }
 
@@ -815,36 +663,6 @@ app.on('window-all-closed', () => {
     app.quit();
   }
 });
-
-const OPEN_FILE_FILTERS = {
-  audio: [
-    { name: 'Audio', extensions: ['flac', 'mp3', 'wav', 'm4a', 'ogg', 'opus'] },
-  ],
-  video: [{ name: 'Video', extensions: ['mp4', 'mkv', 'webm', 'mov'] }],
-} as const;
-
-/** The native picker, because the renderer cannot see the filesystem at all. */
-async function pickFile(
-  kind: 'audio' | 'video' | 'any',
-): Promise<string | null> {
-  const options: OpenDialogOptions = {
-    properties: ['openFile'],
-    ...(kind === 'any'
-      ? {}
-      : {
-          filters: OPEN_FILE_FILTERS[kind].map((filter) => ({
-            name: filter.name,
-            extensions: [...filter.extensions],
-          })),
-        }),
-  };
-  const owner = BrowserWindow.getFocusedWindow();
-  const result = await (owner
-    ? dialog.showOpenDialog(owner, options)
-    : dialog.showOpenDialog(options));
-
-  return result.canceled ? null : (result.filePaths[0] ?? null);
-}
 
 // A request that never returns is worse than one that fails: the renderer shows
 // a spinner forever with nothing to branch on. Probing and decoding audio are
@@ -889,8 +707,8 @@ ipcMain.handle('plugin:install', () => asResult(() => installUserPlugin()));
 // The startup window asks for the latest status after it subscribes, because the
 // run may have started before its page finished loading.
 ipcMain.on('bootstrap:ready', () => {
-  if (latestStatus !== null && progressWindow !== null) {
-    progressWindow.webContents.send('bootstrap:status', latestStatus);
+  if (latestStatus !== null) {
+    windows.sendStatus(latestStatus);
   }
 });
 

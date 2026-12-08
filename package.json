@@ -28,7 +28,7 @@
     "typecheck": "npm run typecheck --workspaces --if-present",
     "pretest": "node scripts/pipeline/build-packages.mjs",
     "test": "npm run test --workspaces --if-present",
-    "test:python": "npm run python -- -m unittest discover -s packages/host/backend/tests -v && npm run python -- -m unittest discover -s plugins/felyrics.media/backend/tests -v",
+    "test:python": "npm run python -- -m unittest discover -s apps/desktop/backend/tests -v && npm run python -- -m unittest discover -s plugins/felyrics.media/backend/tests -v",
     "lint": "eslint .",
     "format": "prettier --write .",
     "unblock": "node scripts/unblock.mjs",

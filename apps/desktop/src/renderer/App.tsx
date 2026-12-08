@@ -1,22 +1,22 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import type { FelyricsApi, IpcResult, PluginSummary } from '../preload/api.js';
-import { availableStageViews } from './stage.js';
+import { availableStageViews } from './workspace/stage.js';
 import {
   availableDockViews,
   viewsByLocation,
   type DockLocation,
   type DockState,
   type DockView,
-} from './dock.js';
-import { createViewBridge, type ViewBridge } from './view-bridge.js';
-import type { ViewActionPlan, ViewNavigationRequest } from './view-actions.js';
-import { pluginActions } from './plugin-actions.js';
+} from './workspace/dock.js';
+import { createViewBridge, type ViewBridge } from './view/view-bridge.js';
+import type { ViewActionPlan, ViewNavigationRequest } from './view/view-actions.js';
+import { pluginActions } from './view/plugin-actions.js';
 import {
   emptyShellState,
   shellNavigation,
   type ShellState,
-} from './view-shell.js';
+} from './view/view-shell.js';
 
 declare global {
   interface Window {

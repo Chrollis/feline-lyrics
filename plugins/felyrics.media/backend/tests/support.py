@@ -50,12 +50,12 @@ def _find_host_backend(plugin_root: Path) -> Path:
         return Path(override).resolve()
 
     for candidate in plugin_root.parents:
-        backend = candidate / "packages" / "host" / "backend"
+        backend = candidate / "apps" / "desktop" / "backend"
 
         if (backend / "felyrics_host").is_dir():
             return backend
 
-    raise RuntimeError("cannot find packages/host/backend above the plugin")
+    raise RuntimeError("cannot find apps/desktop/backend above the plugin")
 
 
 PLUGIN_ROOT = _find_plugin_root()
