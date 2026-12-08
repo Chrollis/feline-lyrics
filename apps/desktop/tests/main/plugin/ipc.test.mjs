@@ -1,5 +1,5 @@
 // The IPC edge is pure: the app's tests can assert the error mapping and the
-// request validation without starting Electron. The handlers in `index.ts` are
+// request validation without starting Electron. The handlers in `ipc.ts` are
 // three lines around these functions.
 //
 // Merged from plugin-uninstall-ipc.test.mjs (channel and envelope pins) and
@@ -20,7 +20,7 @@ import { uninstallUserPluginRequest } from '../../../src/main/plugin/uninstall-a
 import { uninstallUserPlugin as uninstallUserPluginRuntime } from '../../../src/main/plugin/uninstall-runtime.ts';
 
 const preloadUrl = new URL('../../../src/preload/index.ts', import.meta.url);
-const mainUrl = new URL('../../../src/main/index.ts', import.meta.url);
+const mainUrl = new URL('../../../src/main/ipc.ts', import.meta.url);
 
 async function source(url) {
   return readFile(url, 'utf8');
@@ -147,20 +147,20 @@ test('preload sends the uninstall id in an id envelope', async () => {
   );
 });
 
-test('main registers plugin:uninstall on the adapter handler', async () => {
+test('main forwards plugin:uninstall to the plugin runtime', async () => {
   const text = await source(mainUrl);
   const start = text.indexOf("ipcMain.handle('plugin:uninstall'");
 
   assert.notEqual(start, -1, 'main registers the plugin:uninstall channel');
 
-  const end = text.indexOf('\n);', start);
+  const end = text.indexOf('\n  );', start);
   assert.notEqual(end, -1, 'the registration is a closed call');
 
   const registration = text.slice(start, end);
 
   assert.ok(
-    registration.includes('asResult(() => uninstallUserPluginRequest(request))'),
-    'the registration runs the adapter through asResult',
+    registration.includes('asResult(() => plugins.uninstall(request))'),
+    'the registration forwards the request through asResult',
   );
 });
 
