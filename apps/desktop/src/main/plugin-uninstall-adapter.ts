@@ -1,4 +1,4 @@
-import type { PluginManifest } from '@felyrics/host';
+import type { PluginManifest } from '@felyrics/plugin-manifest';
 
 import type { PluginSummary } from '../preload/api.js';
 import type { UserPluginUninstallRuntime } from './plugin-uninstall-runtime.js';

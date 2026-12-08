@@ -387,8 +387,22 @@ export function createViewBridge(options: ViewBridgeOptions): ViewBridge {
       };
     }
 
+    const envelope = responseEnvelope(id, result);
+
+    // The request direction already answers protocol/oversize; the result
+    // direction must not go silent, or the plugin waits for a reply forever.
+    if (exceedsLimit(envelope)) {
+      sendError(
+        id,
+        'protocol/oversize',
+        'The result is larger than one mebibyte.',
+      );
+      inflight.delete(id);
+      return;
+    }
+
     inflight.delete(id);
-    send(responseEnvelope(id, result));
+    send(envelope);
   }
 
   function onPortMessage(event: MessageEvent): void {

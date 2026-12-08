@@ -4,7 +4,7 @@ import {
   type ServiceClient,
   type ServiceJob,
   type ServiceOptions,
-} from '@felyrics/host';
+} from '@felyrics/plugin-lifecycle';
 
 /**
  * One backend process for the builtin plugins, and one for each user plugin.

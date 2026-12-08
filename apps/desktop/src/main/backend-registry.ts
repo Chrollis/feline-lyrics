@@ -1,4 +1,6 @@
-import { BackendError, type HostPaths } from '@felyrics/host';
+import { BackendError } from '@felyrics/plugin-lifecycle';
+
+import type { HostPaths } from './host-paths.js';
 
 /**
  * The one live backend pool, kept apart from the Electron paths so it can be

@@ -13,12 +13,8 @@ import { createViewBridge, type ViewBridge } from './view-bridge.js';
 import type { ViewActionPlan, ViewNavigationRequest } from './view-actions.js';
 import { pluginActions } from './plugin-actions.js';
 import {
-  activateShellView,
-  applyListRefresh,
-  applyViewAction,
   emptyShellState,
-  findShellView,
-  markViewFailed,
+  shellNavigation,
   type ShellState,
 } from './view-shell.js';
 
@@ -35,10 +31,6 @@ interface ShellView {
   readonly title: string;
   readonly entry: string;
   readonly methods: readonly string[];
-}
-
-function messageOf<T>(result: IpcResult<T>): string {
-  return result.ok ? '' : `${result.code}: ${result.message}`;
 }
 
 function ViewPane({
@@ -262,7 +254,7 @@ function DockPanel({
         <div className="dock-body">
           {openViews.map((view) => (
             <ViewPane
-              key={`${view.id}:${reloads[view.id] ?? 0}`}
+              key={shellNavigation.reloadKey(reloads, view.id)}
               view={view}
               active={view.id === activeId}
               paneClass="dock-pane"
@@ -291,14 +283,18 @@ export function App() {
 
   const markFailed = useCallback(
     (id: string) => {
-      commit(markViewFailed(shellRef.current, id));
+      commit(shellNavigation.fail(shellRef.current, id));
     },
     [commit],
   );
 
-  const runAction = useCallback(
+  const navigate = useCallback(
     (pluginId: string, request: ViewNavigationRequest): ViewActionPlan => {
-      const transition = applyViewAction(shellRef.current, pluginId, request);
+      const transition = shellNavigation.navigate(
+        shellRef.current,
+        pluginId,
+        request,
+      );
 
       commit(transition.state);
 
@@ -307,20 +303,12 @@ export function App() {
     [commit],
   );
 
-  const navigate = useCallback(
-    (pluginId: string, request: ViewNavigationRequest): ViewActionPlan =>
-      runAction(pluginId, request),
-    [runAction],
-  );
-
   const showList = useCallback(
     (result: IpcResult<readonly PluginSummary[]>) => {
-      if (result.ok) {
-        commit(applyListRefresh(shellRef.current, result.value));
-        setNotice('');
-      } else {
-        setNotice(messageOf(result));
-      }
+      const next = shellNavigation.refresh(shellRef.current, result);
+
+      commit(next.state);
+      setNotice(next.notice);
     },
     [commit],
   );
@@ -346,19 +334,10 @@ export function App() {
     id: string,
     capability: ViewNavigationRequest['capability'],
   ) => {
-    const view = findShellView(shellRef.current, id);
+    const next = shellNavigation.run(shellRef.current, id, capability);
 
-    if (view === null) {
-      setNotice('The view is no longer available.');
-      return;
-    }
-
-    const plan = runAction(view.pluginId, {
-      capability,
-      view: view.shortId,
-    });
-
-    setNotice(plan.ok ? '' : `${plan.code}: ${plan.message}`);
+    commit(next.state);
+    setNotice(next.notice);
   };
 
   /**
@@ -366,7 +345,7 @@ export function App() {
    * `view.focus` rules, or a failed view's error placeholder becomes unreachable.
    */
   const activateTab = (id: string) => {
-    commit(activateShellView(shellRef.current, id));
+    commit(shellNavigation.activate(shellRef.current, id));
   };
 
   const openStageView = (id: string) => {
@@ -508,7 +487,7 @@ export function App() {
             <div className="stage-body">
               {openViews.map((view) => (
                 <ViewPane
-                  key={`${view.id}:${reloads[view.id] ?? 0}`}
+                  key={shellNavigation.reloadKey(reloads, view.id)}
                   view={view}
                   active={view.id === activeId}
                   paneClass="stage-pane"

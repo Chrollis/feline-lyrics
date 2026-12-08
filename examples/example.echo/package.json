@@ -1,0 +1,34 @@
+{
+  "name": "@example/echo",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "author": "Felyrics fixtures",
+  "main": "index.js",
+  "felyrics": {
+    "api": 1,
+    "backend": {
+      "python": "fixtures_echo:serve"
+    },
+    "engines": {
+      "python": ">=3.12"
+    },
+    "contributes": {
+      "methods": [
+        "echo",
+        "ping"
+      ],
+      "internal": [
+        "echo"
+      ],
+      "dockViews": [
+        {
+          "id": "console",
+          "title": "Echo console",
+          "entry": "ui/console.html",
+          "defaultLocation": "bottom"
+        }
+      ]
+    }
+  }
+}

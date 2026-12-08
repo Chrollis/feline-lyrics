@@ -1,11 +1,8 @@
-import type {
-  DiscoveredPlugin,
-  HostPaths,
-  PluginHosts,
-  PluginManifest,
-} from '@felyrics/host';
+import type { DiscoveredPlugin, PluginManifest } from '@felyrics/plugin-manifest';
+import type { PluginHosts } from '@felyrics/plugin-lifecycle';
 
 import type { PluginSummary } from '../preload/api.js';
+import type { HostPaths } from './host-paths.js';
 import type { UninstallRuntimeSources } from './plugin-uninstall-adapter.js';
 
 /** The live state and functions an uninstall sources table is built from. */

@@ -1,4 +1,4 @@
-import type { PluginManifest } from '@felyrics/host';
+import type { PluginManifest } from '@felyrics/plugin-manifest';
 
 /** What an uninstall has to touch besides the three directories. */
 export interface UserPluginUninstallRuntime<T> {

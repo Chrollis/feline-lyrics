@@ -3,16 +3,18 @@ import type { OpenDialogOptions } from 'electron';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 
+import { BackendError } from '@felyrics/plugin-lifecycle';
 import {
-  BackendError,
   createUtilityChannel,
+  type PluginTransport,
+} from '@felyrics/plugin-transport';
+import {
   discoverPlugins,
-  PluginHosts,
   type DiscoveredPlugin,
   type DiscoveryIssue,
   type PluginManifest,
-  type PluginTransport,
-} from '@felyrics/host';
+} from '@felyrics/plugin-manifest';
+import { PluginHosts } from '@felyrics/plugin-lifecycle';
 import {
   asResult,
   parsePluginCall,
@@ -35,7 +37,11 @@ import {
   type ReadyMarker,
   type ResolvedMirrorConfig,
 } from '@felyrics/toolchain';
-import { APP_ENTRY_URL } from './app-assets.js';
+import { APP_ENTRY_URL, APP_ORIGIN } from './app-assets.js';
+import {
+  guardShellContents,
+  type ShellNavigationOrigins,
+} from './navigation-guard.js';
 import {
   registerAppScheme,
   registerPluginScheme,
@@ -75,9 +81,9 @@ import { createUninstallSources } from './plugin-uninstall-sources.js';
 import { createQuitController } from './quit.js';
 import { parseSelfTestArgs, runPackagedKoffiSmoke } from './self-test.js';
 
-// A packaged smoke launched by `scripts/check-package.mjs` gets its own
-// userData before the single-instance lock, so it cannot focus or join a
-// running Felyrics and leaves nothing behind in the real profile.
+// A packaged self-test launch gets its own userData before the single-instance
+// lock, so it cannot focus or join a running Felyrics and leaves nothing behind
+// in the real profile.
 const selfTest = parseSelfTestArgs(process.argv);
 
 if (selfTest !== null) {
@@ -100,6 +106,25 @@ if (!locked) {
 
 /** Where the built renderer lives: `out/main/../renderer`. */
 const RENDERER_ROOT = join(import.meta.dirname, '../renderer');
+
+/**
+ * The origins a shell window may stay on: the packaged page, plus the Vite dev
+ * origin when one is announced. `null` means this run has no dev origin.
+ */
+function shellNavigationOrigins(): ShellNavigationOrigins {
+  const rendererUrl = process.env['ELECTRON_RENDERER_URL'];
+  let devOrigin: string | null = null;
+
+  if (rendererUrl !== undefined && rendererUrl !== '') {
+    try {
+      devOrigin = new URL(rendererUrl).origin;
+    } catch {
+      devOrigin = null;
+    }
+  }
+
+  return { appOrigin: APP_ORIGIN, devOrigin };
+}
 
 /** The plugin host entry, built beside this file as `out/main/utility.js`. */
 const UTILITY_ENTRY = join(import.meta.dirname, 'utility.js');
@@ -164,6 +189,8 @@ function createProgressWindow(): BrowserWindow {
       sandbox: true,
     },
   });
+
+  guardShellContents(win.webContents, shellNavigationOrigins());
 
   win.once('ready-to-show', () => {
     win.show();
@@ -701,6 +728,8 @@ function createWindow(): void {
       sandbox: true,
     },
   });
+
+  guardShellContents(win.webContents, shellNavigationOrigins());
 
   mainWindow = win;
   win.on('closed', () => {

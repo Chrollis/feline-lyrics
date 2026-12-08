@@ -2,7 +2,7 @@ import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 
-import type { ServiceJob } from '@felyrics/host';
+import type { ServiceJob } from '@felyrics/plugin-lifecycle';
 import { createProcessJob } from './process-job.js';
 
 export interface SelfTestRequest {

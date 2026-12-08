@@ -1,4 +1,5 @@
-import { BackendError, type DiscoveredPlugin } from '@felyrics/host';
+import { BackendError } from '@felyrics/plugin-lifecycle';
+import type { DiscoveredPlugin } from '@felyrics/plugin-manifest';
 
 /** The slice of `PluginHosts` this module needs, so the boot rule is testable. */
 export interface PluginEnabler {

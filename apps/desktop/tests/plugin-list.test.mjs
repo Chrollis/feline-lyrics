@@ -203,3 +203,65 @@ test('a builtin discovery failure keeps its builtin provenance', () => {
   assert.equal(list[0].uninstallable, false);
   assert.equal(list[0].directory, 'C:/app/resources/plugins/broken.builtin');
 });
+
+const PLUGIN_STATES = [
+  'PENDING',
+  'LOADING',
+  'ACTIVE',
+  'FAILED',
+  'UNLOADING',
+  'DISPOSED',
+];
+
+const LIVE_ROW_KEYS = [
+  'builtin',
+  'dockViews',
+  'id',
+  'methods',
+  'stageViews',
+  'state',
+  'uninstallable',
+];
+
+const FAILED_ROW_KEYS = [
+  'builtin',
+  'directory',
+  'dockViews',
+  'id',
+  'message',
+  'methods',
+  'stageViews',
+  'state',
+  'uninstallable',
+];
+
+test('every row carries the preload contract fields and a lifecycle state', () => {
+  const list = mergePluginList([media], [
+    {
+      directory: 'C:/plugins/someone.broken',
+      root: 'user',
+      code: 'core/manifest-invalid',
+      message: 'broken',
+    },
+  ]);
+
+  assert.deepEqual(Object.keys(list[0]).sort(), LIVE_ROW_KEYS);
+  assert.deepEqual(Object.keys(list[1]).sort(), FAILED_ROW_KEYS);
+  assert.deepEqual(
+    list.map((plugin) => plugin.state),
+    ['ACTIVE', 'FAILED'],
+  );
+
+  for (const plugin of list) {
+    assert.ok(
+      PLUGIN_STATES.includes(plugin.state),
+      `unknown state ${plugin.state}`,
+    );
+  }
+
+  assert.deepEqual(list[1].methods, []);
+  assert.deepEqual(list[1].stageViews, []);
+  assert.deepEqual(list[1].dockViews, []);
+  assert.equal(list[1].builtin, false);
+  assert.equal(list[1].uninstallable, false);
+});

@@ -1,4 +1,4 @@
-import type { PluginContext } from '@felyrics/host';
+import type { PluginContext } from '@felyrics/plugin-api';
 
 /**
  * The backend methods this plugin exposes. The public name is the plugin id

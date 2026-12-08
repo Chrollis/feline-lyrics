@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { BackendError } from '@felyrics/host';
+import { BackendError } from '@felyrics/plugin-lifecycle';
 
 import {
   beginStartup,

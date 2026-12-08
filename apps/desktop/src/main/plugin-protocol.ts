@@ -1,6 +1,8 @@
 import { readFile, realpath, stat } from 'node:fs/promises';
 import { extname, resolve, sep } from 'node:path';
 
+import { isPluginId } from '@felyrics/plugin-api';
+
 /** The scheme that serves an enabled plugin package. */
 export const PLUGIN_SCHEME = 'plugin';
 
@@ -20,19 +22,6 @@ export interface PluginProtocolOptions {
    */
   readonly devOrigin: string | null;
 }
-
-/**
- * Manifest ids are lowercase kebab segments joined by exactly one dot, so the
- * host is also a valid, single-label-like origin. Rejecting anything else keeps
- * a URL from naming a package that discovery did not derive.
- */
-const PLUGIN_ID = /^[a-z0-9]+(?:-[a-z0-9]+)*\.[a-z0-9]+(?:-[a-z0-9]+)*$/;
-
-/**
- * The first id segment is also a directory name, and Windows reserves these
- * device names; the manifest validators refuse them, so the scheme does too.
- */
-const RESERVED_DEVICE = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
 
 /**
  * The types a plugin page can reference, named explicitly. The renderer's table
@@ -105,7 +94,7 @@ interface PluginRequest {
  * Split a `plugin://<id>/<entry>` URL into its package and its relative path.
  *
  * `new URL` leaves the host of a non-special scheme exactly as written, so an
- * uppercase id fails the pattern here instead of being silently lowercased.
+ * uppercase id fails the validator here instead of being silently lowercased.
  */
 function parsePluginUrl(url: string): PluginRequest | null {
   let parsed: URL;
@@ -124,11 +113,7 @@ function parsePluginUrl(url: string): PluginRequest | null {
     return null;
   }
 
-  if (!PLUGIN_ID.test(parsed.host)) {
-    return null;
-  }
-
-  if (RESERVED_DEVICE.test(parsed.host.slice(0, parsed.host.indexOf('.')))) {
+  if (!isPluginId(parsed.host)) {
     return null;
   }
 

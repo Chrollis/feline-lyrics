@@ -1,4 +1,5 @@
-import { BackendError, type PluginManifest } from '@felyrics/host';
+import { BackendError } from '@felyrics/plugin-lifecycle';
+import type { PluginManifest } from '@felyrics/plugin-manifest';
 import { readRequirements } from '@felyrics/toolchain';
 
 import type { PluginSummary } from '../preload/api.js';

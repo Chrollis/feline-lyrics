@@ -4,6 +4,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
+import { isPluginId } from '@felyrics/plugin-api';
+
 import {
   answerPluginRequest,
   PLUGIN_SCHEME,
@@ -182,6 +184,51 @@ test('refuses a Windows reserved device name as the host', async (t) => {
     );
 
     assert.equal(response.status, 404, id);
+  }
+});
+
+test('agrees with isPluginId about every URL host', async (t) => {
+  const { directory } = await packageFixture(t);
+  const ids = [
+    'felyrics.media',
+    'fixtures.echo',
+    'a.b',
+    'media-player.echo-tools',
+    'Felyrics.Media',
+    'felyrics',
+    'felyrics.media.extra',
+    'felyrics..media',
+    '.felyrics.media',
+    'felyrics.media.',
+    '-media.echo',
+    'media-.echo',
+    'media.-echo',
+    'con.media',
+    'prn.media',
+    'aux.media',
+    'nul.media',
+    'com1.media',
+    'lpt9.media',
+    'media_e.echo',
+    'media!.echo',
+  ];
+
+  assert.equal(isPluginId('felyrics.media'), true);
+  assert.equal(isPluginId('con.media'), false);
+
+  for (const id of ids) {
+    const valid = isPluginId(id);
+    const response = await answerPluginRequest(
+      `${PLUGIN_SCHEME}://${id}/index.html`,
+      [{ id, directory }],
+      { devOrigin: null },
+    );
+
+    assert.equal(
+      response.status,
+      valid ? 200 : 404,
+      `${id} (isPluginId: ${valid})`,
+    );
   }
 });
 

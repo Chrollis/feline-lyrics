@@ -5,7 +5,8 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 
-import { PluginHosts, servePlugin } from '@felyrics/host';
+import { PluginHosts } from '@felyrics/plugin-lifecycle';
+import { servePlugin } from '@felyrics/plugin-transport';
 
 import { BackendPool } from '../src/main/backend-pool.ts';
 import { installPickedPlugin } from '../src/main/plugin-install-runtime.ts';
@@ -117,7 +118,7 @@ test('an installed plugin runs end to end: install, enable, call, disable, re-en
   });
 
   const listed = await installPickedPlugin(
-    join(REPO, 'fixtures', 'plugins', 'fixtures.echo'),
+    join(REPO, 'examples', 'example.echo'),
     {
       pluginsRoot: join(root, 'plugins'),
       install: installPluginDirectory,
@@ -135,34 +136,34 @@ test('an installed plugin runs end to end: install, enable, call, disable, re-en
   );
 
   assert.equal(discovered.length, 1);
-  assert.equal(discovered[0].manifest.id, 'fixtures.echo');
+  assert.equal(discovered[0].manifest.id, 'example.echo');
   assert.equal(
     discovered[0].manifest.directory,
-    join(root, 'plugins', 'fixtures.echo'),
+    join(root, 'plugins', 'example.echo'),
   );
-  assert.ok(jobIds.has('fixtures.echo'));
+  assert.ok(jobIds.has('example.echo'));
   assert.deepEqual(
     listed.map((plugin) => plugin.id),
-    ['fixtures.echo'],
+    ['example.echo'],
   );
   assert.equal(listed[0].state, 'PENDING');
 
-  await hosts.enable('fixtures.echo');
-  assert.equal(hosts.handle('fixtures.echo')?.state, 'ACTIVE');
+  await hosts.enable('example.echo');
+  assert.equal(hosts.handle('example.echo')?.state, 'ACTIVE');
 
-  assert.deepEqual(await hosts.request('fixtures.echo/echo', { value: 7 }), {
+  assert.deepEqual(await hosts.request('example.echo/echo', { value: 7 }), {
     echo: { value: 7 },
   });
-  assert.deepEqual(calls, [['fixtures.echo/echo', { value: 7 }]]);
+  assert.deepEqual(calls, [['example.echo/echo', { value: 7 }]]);
 
-  await hosts.disable('fixtures.echo');
-  await pool.stop('fixtures.echo');
+  await hosts.disable('example.echo');
+  await pool.stop('example.echo');
 
-  assert.equal(hosts.handle('fixtures.echo')?.state, 'DISPOSED');
+  assert.equal(hosts.handle('example.echo')?.state, 'DISPOSED');
   assert.equal(closes.length, 1);
 
-  await hosts.enable('fixtures.echo');
-  assert.deepEqual(await hosts.request('fixtures.echo/echo', { value: 9 }), {
+  await hosts.enable('example.echo');
+  assert.deepEqual(await hosts.request('example.echo/echo', { value: 9 }), {
     echo: { value: 9 },
   });
   assert.equal(calls.length, 2);

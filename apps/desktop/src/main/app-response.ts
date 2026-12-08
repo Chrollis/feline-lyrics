@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 
-import { JOB_HOST, resolveJobFile } from '@felyrics/host';
+import { JOB_HOST, resolveJobFile } from './job-url.js';
 
 /** The two roots the `app` scheme serves. They never overlap on disk. */
 export interface AppRoots {

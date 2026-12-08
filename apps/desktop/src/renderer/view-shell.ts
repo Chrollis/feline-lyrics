@@ -9,7 +9,7 @@
  * implementation and no passive-effect copy to race.
  */
 
-import type { PluginSummary } from '../preload/api.js';
+import type { IpcResult, PluginSummary } from '../preload/api.js';
 import type { ViewActionPlan, ViewNavigationRequest } from './view-actions.js';
 // Node's test runner loads these sources directly and does not map the
 // bundler's `.js` specifiers back to `.ts`; naming the file keeps this pure
@@ -249,3 +249,79 @@ export function applyViewAction(
     plan,
   };
 }
+
+/** The snapshot and the one notice line a view-navigation handler returns. */
+export interface ShellViewResult {
+  readonly state: ShellState;
+  readonly notice: string;
+}
+
+/** The notice a rejected view plan shows, or '' when the plan succeeded. */
+function viewActionNotice(plan: ViewActionPlan): string {
+  return plan.ok ? '' : `${plan.code}: ${plan.message}`;
+}
+
+/**
+ * Resolve a UI view action (the tab menu's open or close) by global view id.
+ *
+ * This is the decision App.tsx used to make inline: an id the last list no
+ * longer offers leaves the state alone and only sets the notice, while a
+ * resolved action commits the transition and turns a rejection into its
+ * `code: message` notice. Activation is separate: a tab click calls
+ * `activateShellView`, never `view.focus`.
+ */
+export function runShellView(
+  state: ShellState,
+  id: string,
+  capability: ViewNavigationRequest['capability'],
+): ShellViewResult {
+  const view = findShellView(state, id);
+
+  if (view === null) {
+    return { state, notice: 'The view is no longer available.' };
+  }
+
+  const transition = applyViewAction(state, view.pluginId, {
+    capability,
+    view: view.shortId,
+  });
+
+  return { state: transition.state, notice: viewActionNotice(transition.plan) };
+}
+
+/**
+ * Fold one plugin-list answer into the shell: a successful list repairs the
+ * workbench and clears the notice, a failed one keeps the old snapshot and
+ * shows its code and message.
+ */
+export function refreshShellViews(
+  state: ShellState,
+  result: IpcResult<readonly PluginSummary[]>,
+): ShellViewResult {
+  if (result.ok) {
+    return { state: applyListRefresh(state, result.value), notice: '' };
+  }
+
+  return { state, notice: `${result.code}: ${result.message}` };
+}
+
+/** The React key of one pane; it changes only when that view remounts. */
+export function viewReloadKey(
+  reloads: Readonly<Record<string, number>>,
+  id: string,
+): string {
+  return `${id}:${reloads[id] ?? 0}`;
+}
+
+/**
+ * The one surface App.tsx calls for view navigation, so the decisions it used
+ * to hold inline are pure functions the node tests can drive.
+ */
+export const shellNavigation = {
+  activate: activateShellView,
+  fail: markViewFailed,
+  navigate: applyViewAction,
+  refresh: refreshShellViews,
+  reloadKey: viewReloadKey,
+  run: runShellView,
+} as const;

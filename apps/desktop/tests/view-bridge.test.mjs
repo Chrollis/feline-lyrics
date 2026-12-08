@@ -412,6 +412,7 @@ function makeBridge(
     message: 'The request envelope is invalid.',
     data: { reason: 'unknown-view' },
   }),
+  call = async () => ({ ok: true, value: { pong: true } }),
 ) {
   const environment = fakeEnvironment();
   const frame = fakeIframe();
@@ -426,7 +427,7 @@ function makeBridge(
     methods: () => METHODS,
     call: async (request) => {
       calls.push(request);
-      return { ok: true, value: { pong: true } };
+      return call(request);
     },
     navigate: (request) => {
       navigations.push(request);
@@ -462,8 +463,8 @@ async function waitFor(predicate, label) {
   assert.fail(`timed out waiting for ${label}`);
 }
 
-async function settledBridge(navigate) {
-  const setup = makeBridge(navigate);
+async function settledBridge(navigate, call) {
+  const setup = makeBridge(navigate, call);
   sayHello(setup.environment, setup.frame);
 
   const init = setup.frame.posted[0];
@@ -644,7 +645,69 @@ test('an oversized request is answered with protocol/oversize', async (t) => {
 
   assert.equal(replies[0].ok, false);
   assert.equal(replies[0].error.code, 'protocol/oversize');
+  assert.equal(
+    replies[0].error.message,
+    'The request is larger than one mebibyte.',
+  );
   assert.deepEqual(calls, []);
+});
+
+test('an oversized result answers protocol/oversize and the bridge keeps serving', async (t) => {
+  let calls = 0;
+  const { bridge, port, replies } = await settledBridge(undefined, async () => {
+    calls += 1;
+
+    return calls === 1
+      ? { ok: true, value: { blob: 'x'.repeat(MAX_MESSAGE_BYTES) } }
+      : { ok: true, value: { pong: true } };
+  });
+
+  t.after(() => {
+    bridge.close();
+    port.close();
+  });
+
+  port.postMessage({
+    v: 1,
+    kind: 'request',
+    id: 12,
+    capability: 'plugin.call',
+    method: 'probe',
+    params: {},
+  });
+  await waitFor(() => replies.length === 1, 'oversize result response');
+
+  assert.deepEqual(replies[0], {
+    v: 1,
+    kind: 'response',
+    id: 12,
+    ok: false,
+    error: {
+      code: 'protocol/oversize',
+      message: 'The result is larger than one mebibyte.',
+    },
+  });
+
+  port.postMessage({
+    v: 1,
+    kind: 'request',
+    id: 13,
+    capability: 'plugin.call',
+    method: 'probe',
+    params: {},
+  });
+  await waitFor(
+    () => replies.length === 2,
+    'later call after an oversize result',
+  );
+
+  assert.deepEqual(replies[1], {
+    v: 1,
+    kind: 'response',
+    id: 13,
+    ok: true,
+    result: { pong: true },
+  });
 });
 
 test('a method of another plugin answers protocol/unknown-method', async (t) => {
@@ -698,4 +761,95 @@ test('close drops the listeners, timers, and the port', () => {
   assert.equal(frame.posted.length, 1);
   assert.deepEqual(errors, []);
   assert.deepEqual(replies, []);
+});
+
+test('a navigate throw answers core/internal and the bridge keeps serving', async (t) => {
+  const { bridge, port, replies, navigations, errors } = await settledBridge(
+    () => {
+      throw new Error('navigation exploded');
+    },
+  );
+
+  t.after(() => {
+    bridge.close();
+    port.close();
+  });
+
+  port.postMessage({
+    v: 1,
+    kind: 'request',
+    id: 10,
+    capability: 'view.open',
+    params: { view: 'player' },
+  });
+  await waitFor(() => replies.length === 1, 'internal error response');
+
+  assert.equal(navigations.length, 1);
+  assert.deepEqual(replies[0], {
+    v: 1,
+    kind: 'response',
+    id: 10,
+    ok: false,
+    error: { code: 'core/internal', message: 'navigation exploded' },
+  });
+  assert.deepEqual(errors, []);
+
+  port.postMessage({
+    v: 1,
+    kind: 'request',
+    id: 11,
+    capability: 'plugin.call',
+    method: 'probe',
+    params: {},
+  });
+  await waitFor(() => replies.length === 2, 'later view call');
+  assert.equal(replies[1].ok, true);
+  assert.equal(replies[1].id, 11);
+});
+
+test('a duplicate in-flight id is refused while the first call is answered', async (t) => {
+  let answerFirst;
+  const first = new Promise((resolve) => {
+    answerFirst = resolve;
+  });
+  const { bridge, port, replies, calls } = await settledBridge(
+    undefined,
+    () => first,
+  );
+
+  t.after(() => {
+    bridge.close();
+    port.close();
+  });
+
+  const request = {
+    v: 1,
+    kind: 'request',
+    id: 21,
+    capability: 'plugin.call',
+    method: 'probe',
+    params: {},
+  };
+
+  port.postMessage(request);
+  await waitFor(() => calls.length === 1, 'first call');
+
+  port.postMessage({ ...request });
+  await waitFor(() => replies.length === 1, 'duplicate refusal');
+
+  assert.equal(replies[0].id, 21);
+  assert.equal(replies[0].ok, false);
+  assert.equal(replies[0].error.code, 'protocol/bad-request');
+  assert.equal(calls.length, 1);
+
+  answerFirst({ ok: true, value: { first: true } });
+  await waitFor(() => replies.length === 2, 'first call answer');
+
+  assert.deepEqual(replies[1], {
+    v: 1,
+    kind: 'response',
+    id: 21,
+    ok: true,
+    result: { first: true },
+  });
 });

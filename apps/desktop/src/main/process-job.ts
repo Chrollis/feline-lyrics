@@ -1,6 +1,6 @@
 import { createRequire } from 'node:module';
 
-import type { ServiceJob } from '@felyrics/host';
+import type { ServiceJob } from '@felyrics/plugin-lifecycle';
 
 /**
  * The Windows Job Object that owns one backend's process tree.

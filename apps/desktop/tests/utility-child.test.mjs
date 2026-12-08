@@ -10,11 +10,9 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 
-import {
-  createUtilityChannel,
-  loadManifest,
-  PluginHosts,
-} from '@felyrics/host';
+import { PluginHosts } from '@felyrics/plugin-lifecycle';
+import { loadManifest } from '@felyrics/plugin-manifest';
+import { createUtilityChannel } from '@felyrics/plugin-transport';
 
 const CHILD = fileURLToPath(
   new URL('./fixtures/parent-port-child.mjs', import.meta.url),
