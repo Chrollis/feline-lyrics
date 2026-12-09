@@ -2,12 +2,9 @@ import assert from 'node:assert/strict';
 import {
   existsSync,
   mkdirSync,
-  mkdtempSync,
   readFileSync,
-  rmSync,
   writeFileSync,
 } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { test } from 'vitest';
 
@@ -19,6 +16,7 @@ import {
   PYTHON_VERSION,
   TARGETS,
   UV_VERSION,
+  withTempDir,
 } from '../../out/index.js';
 
 // The uv archive fixture: a zip whose only entry is uv.exe. The payload does not
@@ -41,20 +39,17 @@ const PYTHON = {
 const fakeEnsure = async () => PYTHON;
 
 async function withPaths(fn) {
-  const root = mkdtempSync(join(tmpdir(), 'felyrics-provision-'));
-  const paths = {
-    cacheDir: join(root, 'cache'),
-    imports: join(root, 'imports'),
-    backendRoot: join(root, 'backend'),
-  };
-  const tempDir = join(root, 'tmp');
-  mkdirSync(tempDir, { recursive: true });
+  await withTempDir('felyrics-provision-', async (root) => {
+    const paths = {
+      cacheDir: join(root, 'cache'),
+      imports: join(root, 'imports'),
+      backendRoot: join(root, 'backend'),
+    };
+    const tempDir = join(root, 'tmp');
+    mkdirSync(tempDir, { recursive: true });
 
-  try {
     await fn(paths, tempDir);
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
+  });
 }
 
 function zipResponse() {

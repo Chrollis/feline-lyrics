@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'vitest';
 
@@ -8,6 +7,7 @@ import {
   backendPaths,
   isReady,
   readReadyMarker,
+  withTempDir,
   writeReadyMarker,
 } from '../../out/index.js';
 
@@ -19,9 +19,7 @@ const MARKER = {
 };
 
 async function withBackend(fn) {
-  const dir = mkdtempSync(join(tmpdir(), 'felyrics-ready-'));
-
-  try {
+  await withTempDir('felyrics-ready-', async (dir) => {
     const paths = backendPaths(dir);
 
     mkdirSync(join(dir, 'uv'), { recursive: true });
@@ -30,9 +28,7 @@ async function withBackend(fn) {
     writeFileSync(join(dir, 'venv', 'Scripts', 'python.exe'), '');
 
     await fn(paths, dir);
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
+  });
 }
 
 test('treats a missing marker as not ready', async () => {

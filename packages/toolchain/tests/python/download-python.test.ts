@@ -3,13 +3,10 @@ import { createHash, randomBytes } from 'node:crypto';
 import {
   existsSync,
   mkdirSync,
-  mkdtempSync,
   readFileSync,
-  rmSync,
   writeFileSync,
 } from 'node:fs';
 import { createServer } from 'node:http';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'vitest';
 
@@ -21,6 +18,7 @@ import {
   resolvePythonRelease,
   selectPythonAsset,
   ToolchainError,
+  withTempDir,
 } from '../../out/index.js';
 
 const TRIPLE = 'x86_64-pc-windows-msvc';
@@ -28,10 +26,6 @@ const TAG = '20261124';
 const STRIPPED = `cpython-3.12.16+${TAG}-${TRIPLE}-install_only_stripped.tar.gz`;
 const FULL = `cpython-3.12.16+${TAG}-${TRIPLE}-install_only.tar.gz`;
 const OLDER = `cpython-3.12.15+${TAG}-${TRIPLE}-install_only_stripped.tar.gz`;
-
-function tempDir(prefix) {
-  return mkdtempSync(join(tmpdir(), prefix));
-}
 
 async function serve(handler) {
   const server = createServer((request, response) => {
@@ -225,83 +219,83 @@ async function pythonArchive(root) {
 }
 
 test('downloads, verifies, unpacks and reuses the cached archive', async () => {
-  const root = tempDir('felyrics-python-');
-  const archive = await pythonArchive(root);
-  const bytes = readFileSync(archive);
-  const digest = createHash('sha256').update(bytes).digest('hex');
-  let downloads = 0;
+  await withTempDir('felyrics-python-', async (root) => {
+    const archive = await pythonArchive(root);
+    const bytes = readFileSync(archive);
+    const digest = createHash('sha256').update(bytes).digest('hex');
+    let downloads = 0;
 
-  const server = await serve((request, response) => {
-    if (request.url === `/releases/expanded_assets/${TAG}`) {
-      response.end(expandedPage([{ name: STRIPPED, sha256: digest }]));
-      return;
-    }
-    if (request.url === `/releases/download/${TAG}/${STRIPPED}`) {
-      downloads += 1;
-      response.setHeader('content-type', 'application/gzip');
-      response.end(bytes);
-      return;
-    }
-    response.statusCode = 404;
-    response.end();
-  });
+    const server = await serve((request, response) => {
+      if (request.url === `/releases/expanded_assets/${TAG}`) {
+        response.end(expandedPage([{ name: STRIPPED, sha256: digest }]));
+        return;
+      }
+      if (request.url === `/releases/download/${TAG}/${STRIPPED}`) {
+        downloads += 1;
+        response.setHeader('content-type', 'application/gzip');
+        response.end(bytes);
+        return;
+      }
+      response.statusCode = 404;
+      response.end();
+    });
 
-  try {
-    const options = {
-      config: config([`${server.url}/releases/download/{tag}/{asset}`]),
-      destination: join(root, 'backend', 'python'),
-      cacheDir: join(root, 'cache'),
-      fetchImpl: fetch,
-      verify: async () => {},
-    };
-    const first = await ensurePython(options);
-
-    assert.equal(first.release.version, '3.12.16');
-    assert.ok(existsSync(first.pythonPath));
-    assert.equal(first.pythonPath, join(root, 'backend', 'python', 'python', 'python.exe'));
-
-    const second = await ensurePython(options);
-
-    assert.equal(second.pythonPath, first.pythonPath);
-    assert.equal(downloads, 1, 'the cached archive is not downloaded twice');
-  } finally {
-    await server.close();
-    rmSync(root, { recursive: true, force: true });
-  }
-});
-
-test('refuses an archive that does not match the published digest', async () => {
-  const root = tempDir('felyrics-python-');
-  const archive = await pythonArchive(root);
-  const bytes = readFileSync(archive);
-
-  const server = await serve((request, response) => {
-    if (request.url === `/releases/expanded_assets/${TAG}`) {
-      response.end(expandedPage([{ name: STRIPPED, sha256: 'd'.repeat(64) }]));
-      return;
-    }
-    if (request.url === `/releases/download/${TAG}/${STRIPPED}`) {
-      response.end(bytes);
-      return;
-    }
-    response.statusCode = 404;
-    response.end();
-  });
-
-  try {
-    await assert.rejects(
-      ensurePython({
+    try {
+      const options = {
         config: config([`${server.url}/releases/download/{tag}/{asset}`]),
         destination: join(root, 'backend', 'python'),
         cacheDir: join(root, 'cache'),
+        fetchImpl: fetch,
         verify: async () => {},
-      }),
-      (error) =>
-        error instanceof ToolchainError &&
-        error.code === 'python/checksum-failed',
-    );
-  } finally {
-    await server.close();
-    rmSync(root, { recursive: true, force: true });
-  }
+      };
+      const first = await ensurePython(options);
+
+      assert.equal(first.release.version, '3.12.16');
+      assert.ok(existsSync(first.pythonPath));
+      assert.equal(first.pythonPath, join(root, 'backend', 'python', 'python', 'python.exe'));
+
+      const second = await ensurePython(options);
+
+      assert.equal(second.pythonPath, first.pythonPath);
+      assert.equal(downloads, 1, 'the cached archive is not downloaded twice');
+    } finally {
+      await server.close();
+    }
+  });
+});
+
+test('refuses an archive that does not match the published digest', async () => {
+  await withTempDir('felyrics-python-', async (root) => {
+    const archive = await pythonArchive(root);
+    const bytes = readFileSync(archive);
+
+    const server = await serve((request, response) => {
+      if (request.url === `/releases/expanded_assets/${TAG}`) {
+        response.end(expandedPage([{ name: STRIPPED, sha256: 'd'.repeat(64) }]));
+        return;
+      }
+      if (request.url === `/releases/download/${TAG}/${STRIPPED}`) {
+        response.end(bytes);
+        return;
+      }
+      response.statusCode = 404;
+      response.end();
+    });
+
+    try {
+      await assert.rejects(
+        ensurePython({
+          config: config([`${server.url}/releases/download/{tag}/{asset}`]),
+          destination: join(root, 'backend', 'python'),
+          cacheDir: join(root, 'cache'),
+          verify: async () => {},
+        }),
+        (error) =>
+          error instanceof ToolchainError &&
+          error.code === 'python/checksum-failed',
+      );
+    } finally {
+      await server.close();
+    }
+  });
 });

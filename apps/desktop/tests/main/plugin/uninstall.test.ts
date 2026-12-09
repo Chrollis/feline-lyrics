@@ -1,22 +1,15 @@
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
-import { access, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { access, mkdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import {
   pluginFilePaths,
   removePluginFiles,
 } from '../../../src/main/plugin/uninstall.ts';
+import { scratch } from '../../support/fixtures.ts';
 
 const ID = 'fixtures.echo';
-
-async function scratch(t) {
-  const root = await mkdtemp(join(tmpdir(), 'felyrics-uninstall-'));
-  t.onTestFinished(() => rm(root, { recursive: true, force: true }));
-
-  return root;
-}
 
 function rootsAt(root) {
   return {

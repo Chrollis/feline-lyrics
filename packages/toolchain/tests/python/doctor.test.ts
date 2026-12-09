@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { test } from 'vitest';
 
@@ -10,6 +9,7 @@ import {
   PTH_FILENAME,
   PYTHON_VERSION,
   UV_VERSION,
+  withTempDir,
   writeReadyMarker,
 } from '../../out/index.js';
 
@@ -21,36 +21,33 @@ const PLUGIN = {
 };
 
 async function withBackend(fn) {
-  const root = mkdtempSync(join(tmpdir(), 'felyrics-doctor-'));
-  const importsDir = join(root, 'imports');
-  const toolchain = {
-    cacheDir: join(root, 'cache'),
-    backendRoot: join(root, 'backend'),
-  };
-  const backend = backendPaths(toolchain.backendRoot);
+  await withTempDir('felyrics-doctor-', async (root) => {
+    const importsDir = join(root, 'imports');
+    const toolchain = {
+      cacheDir: join(root, 'cache'),
+      backendRoot: join(root, 'backend'),
+    };
+    const backend = backendPaths(toolchain.backendRoot);
 
-  mkdirSync(importsDir, { recursive: true });
-  mkdirSync(dirname(backend.uvExe), { recursive: true });
-  mkdirSync(dirname(backend.venvPython), { recursive: true });
-  writeFileSync(backend.uvExe, '');
-  writeFileSync(backend.venvPython, '');
-  mkdirSync(backend.sitePackages, { recursive: true });
-  writeFileSync(
-    join(backend.sitePackages, PTH_FILENAME),
-    `${resolve(importsDir)}\n`,
-  );
-  await writeReadyMarker(backend, {
-    uv: UV_VERSION,
-    python: PYTHON_VERSION,
-    imports: resolve(importsDir),
-    requirements: REQUIREMENTS.join('\n'),
-  });
+    mkdirSync(importsDir, { recursive: true });
+    mkdirSync(dirname(backend.uvExe), { recursive: true });
+    mkdirSync(dirname(backend.venvPython), { recursive: true });
+    writeFileSync(backend.uvExe, '');
+    writeFileSync(backend.venvPython, '');
+    mkdirSync(backend.sitePackages, { recursive: true });
+    writeFileSync(
+      join(backend.sitePackages, PTH_FILENAME),
+      `${resolve(importsDir)}\n`,
+    );
+    await writeReadyMarker(backend, {
+      uv: UV_VERSION,
+      python: PYTHON_VERSION,
+      imports: resolve(importsDir),
+      requirements: REQUIREMENTS.join('\n'),
+    });
 
-  try {
     await fn(toolchain, backend, importsDir);
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
+  });
 }
 
 function options(importsDir, run, extra = {}) {

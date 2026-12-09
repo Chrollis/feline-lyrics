@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { test } from 'vitest';
 
@@ -11,22 +10,19 @@ import {
   loadSettings,
   resolveSettingsPath,
   ToolchainError,
+  withTempDir,
 } from '../../out/index.js';
 
 const repoRoot = resolve('repo');
 const userData = resolve('user-data');
 
 async function loadText(text) {
-  const directory = await mkdtemp(join(tmpdir(), 'felyrics-settings-'));
-
-  try {
+  return withTempDir('felyrics-settings-', async (directory) => {
     const file = join(directory, 'settings.json');
     await writeFile(file, text, 'utf8');
 
     return await loadSettings(file);
-  } finally {
-    await rm(directory, { recursive: true, force: true });
-  }
+  });
 }
 
 async function rejects(text, expectedPath) {
@@ -40,18 +36,15 @@ async function rejects(text, expectedPath) {
 }
 
 async function withSettingsFile(initial, fn) {
-  const directory = await mkdtemp(join(tmpdir(), 'felyrics-settings-file-'));
-  const file = join(directory, 'settings.json');
+  await withTempDir('felyrics-settings-file-', async (directory) => {
+    const file = join(directory, 'settings.json');
 
-  try {
     if (initial !== undefined) {
       await writeFile(file, initial, 'utf8');
     }
 
     return await fn(file);
-  } finally {
-    await rm(directory, { recursive: true, force: true });
-  }
+  });
 }
 
 test('development defaults hang off the checkout', () => {
@@ -82,13 +75,9 @@ test('packaged defaults keep everything under userData', () => {
 });
 
 test('a missing file means all defaults', async () => {
-  const directory = await mkdtemp(join(tmpdir(), 'felyrics-settings-'));
-
-  try {
+  await withTempDir('felyrics-settings-', async (directory) => {
     assert.deepEqual(await loadSettings(join(directory, 'settings.json')), {});
-  } finally {
-    await rm(directory, { recursive: true, force: true });
-  }
+  });
 });
 
 test('accepts a UTF-8 BOM before the JSON', async () => {
@@ -351,15 +340,11 @@ test('refuses a temp directory that overlaps another writable root', () => {
 });
 
 test('refuses a temp directory that is an existing file', async () => {
-  const directory = await mkdtemp(join(tmpdir(), 'felyrics-settings-file-'));
-
-  try {
+  await withTempDir('felyrics-settings-file-', async (directory) => {
     const file = join(directory, 'temp.txt');
     await writeFile(file, 'not a directory', 'utf8');
     rejectsWritable(mergedSettings({ tempDir: file }));
-  } finally {
-    await rm(directory, { recursive: true, force: true });
-  }
+  });
 });
 
 test(

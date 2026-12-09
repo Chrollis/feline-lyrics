@@ -1,36 +1,24 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'vitest';
 
 import { installPluginDirectory } from '../../../src/main/plugin/install.ts';
-
-async function scratch(t) {
-  const root = await mkdtemp(join(tmpdir(), 'felyrics-install-'));
-
-  t.onTestFinished(() => rm(root, { recursive: true, force: true }));
-
-  return root;
-}
+import { scratch, writePackage } from '../../support/fixtures.ts';
 
 async function packageAt(root, name) {
   const directory = join(root, name);
 
-  await mkdir(directory, { recursive: true });
-  await writeFile(
-    join(directory, 'package.json'),
-    JSON.stringify({
-      name: '@someone/echo',
-      version: '1.0.0',
-      author: 'someone',
-      main: 'index.js',
-      felyrics: {
-        api: 1,
-        contributes: { methods: ['echo'] },
-      },
-    }),
-  );
+  await writePackage(directory, {
+    name: '@someone/echo',
+    version: '1.0.0',
+    author: 'someone',
+    main: 'index.js',
+    felyrics: {
+      api: 1,
+      contributes: { methods: ['echo'] },
+    },
+  });
   await writeFile(join(directory, 'index.js'), 'export {}\n');
 
   return directory;
@@ -55,8 +43,7 @@ test('a broken package is refused before anything is copied', async (t) => {
   const root = await scratch(t);
   const source = join(root, 'source', 'someone.broken');
 
-  await mkdir(source, { recursive: true });
-  await writeFile(join(source, 'package.json'), '{"name":"@someone/broken"}');
+  await writePackage(source, { name: '@someone/broken' });
 
   await assert.rejects(
     () => installPluginDirectory(source, join(root, 'plugins')),

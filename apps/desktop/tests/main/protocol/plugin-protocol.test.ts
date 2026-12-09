@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { mkdir, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'vitest';
 
@@ -10,12 +9,13 @@ import {
   answerPluginRequest,
   PLUGIN_SCHEME,
 } from '../../../src/main/protocol/plugin-protocol.ts';
+import { scratch } from '../../support/fixtures.ts';
 
 const ID = 'felyrics.echo';
 
 /** A package with one file of each interesting type, plus an outside sibling. */
 async function packageFixture(t) {
-  const base = await mkdtemp(join(tmpdir(), 'felyrics-plugin-'));
+  const base = await scratch(t, 'felyrics-plugin-');
   const directory = join(base, ID);
   const outside = join(base, 'outside');
 
@@ -38,8 +38,6 @@ async function packageFixture(t) {
   );
   await writeFile(join(directory, 'notes.bin'), 'inside');
   await writeFile(join(outside, 'secret.txt'), 'outside');
-
-  t.onTestFinished(() => rm(base, { recursive: true, force: true }));
 
   return { directory, outside };
 }

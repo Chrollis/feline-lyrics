@@ -7,12 +7,10 @@ import assert from 'node:assert/strict';
 import {
   access,
   mkdir,
-  mkdtemp,
   readFile,
   rm,
   writeFile,
 } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
 import { dirname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test } from 'vitest';
@@ -29,6 +27,7 @@ import { installPickedPlugin } from '../../../src/main/plugin/install-runtime.ts
 import { installPluginDirectory } from '../../../src/main/plugin/install.ts';
 import { uninstallUserPlugin } from '../../../src/main/plugin/uninstall-runtime.ts';
 import { pluginFilePaths, removePluginFiles } from '../../../src/main/plugin/uninstall.ts';
+import { scratch } from '../../support/fixtures.ts';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = resolve(HERE, '..', '..', '..', '..', '..');
@@ -212,9 +211,7 @@ async function mediaSurface(t, methods) {
 }
 
 test('an installed plugin runs end to end: install, enable, call, disable, re-enable', async (t) => {
-  const root = await mkdtemp(join(tmpdir(), 'felyrics-runtime-'));
-
-  t.onTestFinished(() => rm(root, { recursive: true, force: true }));
+  const root = await scratch(t, 'felyrics-runtime-');
 
   const { pool, calls, closes } = fakePool(root);
   const discovered = [];
@@ -286,8 +283,7 @@ test('an installed plugin runs end to end: install, enable, call, disable, re-en
 });
 
 test('install, uninstall and reinstall wire the disk and the live table together', async (t) => {
-  const root = await mkdtemp(join(tmpdir(), 'felyrics-uninstall-runtime-'));
-  t.onTestFinished(() => rm(root, { recursive: true, force: true }));
+  const root = await scratch(t, 'felyrics-uninstall-runtime-');
 
   const roots = {
     userPluginsRoot: join(root, 'plugins'),

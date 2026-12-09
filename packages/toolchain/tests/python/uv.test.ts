@@ -2,8 +2,6 @@ import assert from 'node:assert/strict';
 import {
   existsSync,
   mkdirSync,
-  mkdtempSync,
-  rmSync,
   statSync,
   writeFileSync,
 } from 'node:fs';
@@ -22,6 +20,7 @@ import {
   ToolchainError,
   uvArchivePath,
   uvEnv,
+  withTempDir,
 } from '../../out/index.js';
 
 // Two tiny zips built with Compress-Archive: one holds uv.exe, the other only
@@ -34,20 +33,17 @@ const ZIP_WITHOUT_UV =
 const target = TARGETS['win32-x64'];
 
 async function withRoot(fn) {
-  const root = mkdtempSync(join(tmpdir(), 'felyrics-uv-'));
-  const ctx = {
-    paths: {
-      cacheDir: join(root, 'cache'),
-      backendRoot: join(root, 'backend'),
-    },
-    tempDir: join(root, 'tmp'),
-  };
+  await withTempDir('felyrics-uv-', async (root) => {
+    const ctx = {
+      paths: {
+        cacheDir: join(root, 'cache'),
+        backendRoot: join(root, 'backend'),
+      },
+      tempDir: join(root, 'tmp'),
+    };
 
-  try {
     await fn(ctx);
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
+  });
 }
 
 function fakeRun({ status = 0, stdout = '', stderr = '' } = {}) {
