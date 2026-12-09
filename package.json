@@ -27,7 +27,7 @@
     "pretypecheck": "node scripts/pipeline/build-packages.mjs",
     "typecheck": "npm run typecheck --workspaces --if-present",
     "pretest": "node scripts/pipeline/build-packages.mjs",
-    "test": "npm run test --workspaces --if-present",
+    "test": "vitest run",
     "test:python": "npm run python -- -m unittest discover -s apps/desktop/backend/tests -v && npm run python -- -m unittest discover -s plugins/felyrics.media/backend/tests -v",
     "lint": "eslint .",
     "format": "prettier --write .",
@@ -42,6 +42,7 @@
     "eslint-plugin-react-hooks": "^7.1.1",
     "globals": "^17.14.0",
     "prettier": "^3.9.10",
-    "typescript-eslint": "^8.72.1"
+    "typescript-eslint": "^8.72.1",
+    "vitest": "^5.1.2"
   }
 }

@@ -24,7 +24,7 @@
     "clean": "node -e \"require('node:fs').rmSync('out',{recursive:true,force:true})\"",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "pretest": "npm run build",
-    "test": "node --test \"tests/**/*.test.mjs\""
+    "test": "vitest run tests"
   },
   "dependencies": {
     "execa": "^10.2.1",

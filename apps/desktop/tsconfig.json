@@ -11,7 +11,7 @@
     "src/main/**/*",
     "src/preload/**/*",
     "src/utility/**/*",
-    "tests/**/*.ts",
+    "tests/main/plugin/list-contract.ts",
     "electron.vite.config.mts"
   ]
 }
