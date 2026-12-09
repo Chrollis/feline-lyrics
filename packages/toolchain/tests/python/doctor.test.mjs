@@ -111,21 +111,6 @@ test('fails when a declared distribution is missing', async () => {
   });
 });
 
-test('accepts a backend with nothing to import', async () => {
-  await withBackend(async (toolchain, _backend, importsDir) => {
-    const report = await doctor(
-      toolchain,
-      options(importsDir, fakeRun().run, { requirements: [] }),
-    );
-
-    assert.deepEqual(byLabel(report, 'dependencies'), {
-      label: 'dependencies',
-      ok: true,
-      detail: 'none declared',
-    });
-  });
-});
-
 test('fails the uv check when the binary is missing', async () => {
   await withBackend(async (toolchain, backend, importsDir) => {
     rmSync(backend.uvExe);

@@ -61,6 +61,15 @@ test('development defaults hang off the checkout', () => {
     tempDir: join(repoRoot, '.temp'),
     userPluginsRoot: join(userData, 'plugins'),
   });
+
+  assert.equal(
+    resolveSettingsPath({ packaged: false, userData, repoRoot }),
+    join(repoRoot, 'settings.json'),
+  );
+  assert.equal(
+    resolveSettingsPath({ packaged: true, userData, repoRoot }),
+    join(userData, 'settings.json'),
+  );
 });
 
 test('packaged defaults keep everything under userData', () => {
@@ -70,17 +79,6 @@ test('packaged defaults keep everything under userData', () => {
     tempDir: join(userData, 'temp'),
     userPluginsRoot: join(userData, 'plugins'),
   });
-});
-
-test('the settings file follows the build kind', () => {
-  assert.equal(
-    resolveSettingsPath({ packaged: false, userData, repoRoot }),
-    join(repoRoot, 'settings.json'),
-  );
-  assert.equal(
-    resolveSettingsPath({ packaged: true, userData, repoRoot }),
-    join(userData, 'settings.json'),
-  );
 });
 
 test('a missing file means all defaults', async () => {
@@ -99,6 +97,19 @@ test('accepts a UTF-8 BOM before the JSON', async () => {
   assert.deepEqual(await loadText(`\uFEFF${JSON.stringify({ cacheDir })}`), {
     cacheDir,
   });
+
+  await withSettingsFile(
+    `\uFEFF${JSON.stringify({ cacheDir })}`,
+    async (file) => {
+      await ensureSettingsFile(file);
+      const saved = JSON.parse(await readFile(file, 'utf8'));
+
+      assert.equal(saved.cacheDir, cacheDir);
+      assert.equal(saved.backendRoot, null);
+      assert.equal(saved.tempDir, null);
+      assert.equal(saved.userPluginsRoot, null);
+    },
+  );
 });
 
 test('creates a null-filled settings file when missing', async () => {
@@ -109,9 +120,7 @@ test('creates a null-filled settings file when missing', async () => {
       '{\n  "backendRoot": null,\n  "cacheDir": null,\n  "tempDir": null,\n  "userPluginsRoot": null\n}\n',
     );
   });
-});
 
-test('adds missing keys as null and keeps existing values', async () => {
   const backendRoot = resolve('existing-backend');
   const cacheDir = resolve('existing-cache');
 
@@ -178,23 +187,6 @@ test('leaves an invalid file unchanged and throws', async () => {
   }
 });
 
-test('accepts a BOM when completing the file', async () => {
-  const cacheDir = resolve('bom-completion-cache');
-
-  await withSettingsFile(
-    `\uFEFF${JSON.stringify({ cacheDir })}`,
-    async (file) => {
-      await ensureSettingsFile(file);
-      const saved = JSON.parse(await readFile(file, 'utf8'));
-
-      assert.equal(saved.cacheDir, cacheDir);
-      assert.equal(saved.backendRoot, null);
-      assert.equal(saved.tempDir, null);
-      assert.equal(saved.userPluginsRoot, null);
-    },
-  );
-});
-
 test('refuses an unknown key', async () => {
   await rejects('{"cache-root":"C:\\\\cache"}', 'settings.json.cache-root');
 });
@@ -231,6 +223,15 @@ test(
     ]) {
       await rejects(JSON.stringify({ tempDir: value }), 'settings.json.tempDir');
     }
+
+    const settings = {
+      backendRoot: 'C:\\Users\\x\\backend',
+      cacheDir: 'C:\\Users\\x\\cache',
+      tempDir: '\\\\server\\share\\dir',
+      userPluginsRoot: 'C:\\Users\\x\\plugins',
+    };
+
+    assert.deepEqual(await loadText(JSON.stringify(settings)), settings);
   },
 );
 
@@ -276,19 +277,6 @@ function rejectsWritable(merged) {
   );
 }
 
-test('accepts the development defaults', () => {
-  const repoRoot = resolve('default-repo');
-  const userData = resolve('default-user-data');
-
-  assert.doesNotThrow(() =>
-    assertWritableRoots(
-      defaultSettings({ packaged: false, userData, repoRoot }),
-      join(repoRoot, 'settings.json'),
-      userData,
-    ),
-  );
-});
-
 test('accepts the packaged defaults', () => {
   const repoRoot = resolve('default-repo');
   const userData = resolve('default-user-data');
@@ -297,6 +285,14 @@ test('accepts the packaged defaults', () => {
     assertWritableRoots(
       defaultSettings({ packaged: true, userData, repoRoot }),
       join(userData, 'settings.json'),
+      userData,
+    ),
+  );
+
+  assert.doesNotThrow(() =>
+    assertWritableRoots(
+      defaultSettings({ packaged: false, userData, repoRoot }),
+      join(repoRoot, 'settings.json'),
       userData,
     ),
   );
@@ -339,42 +335,19 @@ test('does not confuse a sibling with a prefix match', () => {
   );
 });
 
-test('refuses a temp directory equal to cacheDir', () => {
-  rejectsWritable(
+test('refuses a temp directory that overlaps another writable root', () => {
+  for (const merged of [
     mergedSettings({ cacheDir: join(writableRoot, 'temp') }),
-  );
-});
-
-test('refuses a temp directory that contains backendRoot', () => {
-  rejectsWritable(mergedSettings({ tempDir: writableRoot }));
-});
-
-test('refuses a temp directory equal to the settings file', () => {
-  rejectsWritable(mergedSettings({ tempDir: settingsFile }));
-});
-
-test('refuses a temp directory equal to userData', () => {
-  rejectsWritable(mergedSettings({ tempDir: settingsUserData }));
-});
-
-test('refuses a temp directory inside cacheDir', () => {
-  rejectsWritable(
+    mergedSettings({ tempDir: writableRoot }),
+    mergedSettings({ tempDir: settingsFile }),
+    mergedSettings({ tempDir: settingsUserData }),
     mergedSettings({ tempDir: join(writableRoot, 'cache', 'jobs') }),
-  );
-});
-
-test('refuses a temp directory inside backendRoot', () => {
-  for (const name of ['plugin-envs', 'venv']) {
-    rejectsWritable(
-      mergedSettings({ tempDir: join(writableRoot, 'backend', name) }),
-    );
-  }
-});
-
-test('refuses a temp directory equal to the logs directory', () => {
-  rejectsWritable(
+    mergedSettings({ tempDir: join(writableRoot, 'backend', 'plugin-envs') }),
+    mergedSettings({ tempDir: join(writableRoot, 'backend', 'venv') }),
     mergedSettings({ tempDir: join(settingsUserData, 'logs') }),
-  );
+  ]) {
+    rejectsWritable(merged);
+  }
 });
 
 test('refuses a temp directory that is an existing file', async () => {

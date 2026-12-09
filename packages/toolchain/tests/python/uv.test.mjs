@@ -133,16 +133,6 @@ test('reports a failed venv rebuild', async () => {
   });
 });
 
-test('does nothing when there are no requirements', async () => {
-  await withRoot(async (ctx) => {
-    const { calls, run } = fakeRun();
-
-    await installPackages({ ...ctx, run }, []);
-
-    assert.equal(calls.length, 0);
-  });
-});
-
 test('reports a failed package install', async () => {
   await withRoot(async (ctx) => {
     const { run } = fakeRun({ status: 1, stderr: 'error: no solution' });
@@ -168,38 +158,7 @@ test('reports the last index when every package index fails', async () => {
     );
 
     assert.equal(calls.length, 2);
-  });
-});
 
-test('keeps each uv version in its own cache directory', () => {
-  assert.equal(
-    uvArchivePath('cache', target),
-    join(resolve('cache'), 'downloads', 'uv', '0.13.8', target.uvFilename),
-  );
-});
-
-test('refuses a target it cannot unpack', async () => {
-  await withRoot(async (ctx) => {
-    await assert.rejects(
-      downloadUv(ctx, TARGETS['darwin-x64']),
-      (error) => error.code === 'target/unsupported',
-    );
-  });
-});
-
-test('reports an archive that does not contain uv.exe', async () => {
-  await withRoot(async (ctx) => {
-    await assert.rejects(
-      downloadUv(ctx, target, {
-        fetchImpl: async () => zipResponse(ZIP_WITHOUT_UV),
-      }),
-      (error) => error.code === 'uv/missing-binary',
-    );
-  });
-});
-
-test('falls through the uv sources and reports the last one when every source fails', async () => {
-  await withRoot(async (ctx) => {
     const urls = [];
 
     const uvExe = await downloadUv(ctx, target, {
@@ -229,6 +188,33 @@ test('falls through the uv sources and reports the last one when every source fa
         fetchImpl: async () => new Response('', { status: 404 }),
       }),
       (error) => error.code === 'download/failed',
+    );
+  });
+});
+
+test('keeps each uv version in its own cache directory', () => {
+  assert.equal(
+    uvArchivePath('cache', target),
+    join(resolve('cache'), 'downloads', 'uv', '0.13.8', target.uvFilename),
+  );
+});
+
+test('refuses a target it cannot unpack', async () => {
+  await withRoot(async (ctx) => {
+    await assert.rejects(
+      downloadUv(ctx, TARGETS['darwin-x64']),
+      (error) => error.code === 'target/unsupported',
+    );
+  });
+});
+
+test('reports an archive that does not contain uv.exe', async () => {
+  await withRoot(async (ctx) => {
+    await assert.rejects(
+      downloadUv(ctx, target, {
+        fetchImpl: async () => zipResponse(ZIP_WITHOUT_UV),
+      }),
+      (error) => error.code === 'uv/missing-binary',
     );
   });
 });

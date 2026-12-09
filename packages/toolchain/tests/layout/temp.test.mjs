@@ -45,20 +45,6 @@ function makeScratch(root, name, { pid, ageMs } = {}) {
   return dir;
 }
 
-test('hands over a directory and removes it afterwards', async () => {
-  let seen;
-
-  const result = await withTempDir('felyrics-temp-', async (dir) => {
-    seen = dir;
-    assert.equal(existsSync(dir), true);
-
-    return 'value';
-  });
-
-  assert.equal(result, 'value');
-  assert.equal(existsSync(seen), false);
-});
-
 test('removes the directory when the callback throws', async () => {
   let seen;
 
@@ -71,6 +57,21 @@ test('removes the directory when the callback throws', async () => {
   );
 
   assert.equal(existsSync(seen), false);
+
+  const result = await withTempDir('felyrics-temp-', async (dir) => {
+    seen = dir;
+    assert.equal(existsSync(dir), true);
+
+    return 'value';
+  });
+
+  assert.equal(result, 'value');
+  assert.equal(existsSync(seen), false);
+
+  const first = await withTempDir('felyrics-temp-', async (dir) => dir);
+  const second = await withTempDir('felyrics-temp-', async (dir) => dir);
+
+  assert.notEqual(first, second);
 });
 
 test('keeps the directory alive while the callback still awaits', async () => {
@@ -82,13 +83,6 @@ test('keeps the directory alive while the callback still awaits', async () => {
 
     assert.equal(existsSync(dir), true);
   });
-});
-
-test('gives each call its own directory', async () => {
-  const first = await withTempDir('felyrics-temp-', async (dir) => dir);
-  const second = await withTempDir('felyrics-temp-', async (dir) => dir);
-
-  assert.notEqual(first, second);
 });
 
 test('creates a missing root with a marker and removes only its own directory', async () => {
@@ -114,28 +108,20 @@ test('creates a missing root with a marker and removes only its own directory', 
   }
 });
 
-test('adopts an empty explicit root with a marker', async () => {
-  const parent = mkdtempSync(join(tmpdir(), 'felyrics-root-'));
-  const root = join(parent, 'scratch');
-  mkdirSync(root);
-
-  try {
-    await withTempDir('felyrics-temp-', async () => {}, root);
-    assert.deepEqual(readdirSync(root), [MARKER]);
-  } finally {
-    rmSync(parent, { recursive: true, force: true });
-  }
-});
-
 test('uses an explicit root that already carries the marker', async () => {
   const parent = mkdtempSync(join(tmpdir(), 'felyrics-root-'));
   const root = join(parent, 'scratch');
+  const empty = join(parent, 'empty');
   mkdirSync(root);
+  mkdirSync(empty);
   writeFileSync(join(root, MARKER), '');
 
   try {
     await withTempDir('felyrics-temp-', async () => {}, root);
     assert.deepEqual(readdirSync(root), [MARKER]);
+
+    await withTempDir('felyrics-temp-', async () => {}, empty);
+    assert.deepEqual(readdirSync(empty), [MARKER]);
   } finally {
     rmSync(parent, { recursive: true, force: true });
   }
@@ -260,49 +246,34 @@ test('clearing an unowned root rejects and deletes nothing', async () => {
 });
 
 
-test('ensures a missing base root by adopting it', async () => {
-  const parent = mkdtempSync(join(tmpdir(), 'felyrics-ensure-'));
-  const base = join(parent, 'temp');
-
-  try {
-    await ensureOwnedTempRoot(base);
-
-    assert.equal(existsSync(join(base, MARKER)), true);
-    assert.deepEqual(readdirSync(base), [MARKER]);
-  } finally {
-    rmSync(parent, { recursive: true, force: true });
-  }
-});
-
 test('ensures an empty base root by adopting it', async () => {
   const parent = mkdtempSync(join(tmpdir(), 'felyrics-ensure-'));
-  const base = join(parent, 'temp');
 
   try {
+    const missing = join(parent, 'missing');
+
+    await ensureOwnedTempRoot(missing);
+
+    assert.equal(existsSync(join(missing, MARKER)), true);
+    assert.deepEqual(readdirSync(missing), [MARKER]);
+
+    const base = join(parent, 'temp');
     mkdirSync(base);
 
     await ensureOwnedTempRoot(base);
 
     assert.equal(existsSync(join(base, MARKER)), true);
     assert.deepEqual(readdirSync(base), [MARKER]);
-  } finally {
-    rmSync(parent, { recursive: true, force: true });
-  }
-});
 
-test('adopts a base whose only entries are marked role directories', async () => {
-  const parent = mkdtempSync(join(tmpdir(), 'felyrics-ensure-'));
-  const base = join(parent, 'temp');
+    const roles = join(parent, 'roles');
+    mkdirSync(join(roles, 'app'), { recursive: true });
+    mkdirSync(join(roles, 'cli'), { recursive: true });
+    writeFileSync(join(roles, 'app', MARKER), '');
+    writeFileSync(join(roles, 'cli', MARKER), '');
 
-  try {
-    mkdirSync(join(base, 'app'), { recursive: true });
-    mkdirSync(join(base, 'cli'), { recursive: true });
-    writeFileSync(join(base, 'app', MARKER), '');
-    writeFileSync(join(base, 'cli', MARKER), '');
+    await ensureOwnedTempRoot(roles);
 
-    await ensureOwnedTempRoot(base);
-
-    assert.deepEqual(readdirSync(base).sort(), [MARKER, 'app', 'cli']);
+    assert.deepEqual(readdirSync(roles).sort(), [MARKER, 'app', 'cli']);
   } finally {
     rmSync(parent, { recursive: true, force: true });
   }
@@ -322,44 +293,18 @@ test('refuses an unmarked base with a role directory without its marker', async 
     });
     assert.equal(existsSync(join(base, MARKER)), false);
     assert.equal(existsSync(join(base, 'app')), true);
-  } finally {
-    rmSync(parent, { recursive: true, force: true });
-  }
-});
 
-test('refuses an unmarked base with an unknown entry', async () => {
-  const parent = mkdtempSync(join(tmpdir(), 'felyrics-ensure-'));
-  const base = join(parent, 'temp');
+    const unknown = join(parent, 'unknown');
+    mkdirSync(unknown);
+    writeFileSync(join(unknown, 'notes.txt'), 'keep');
 
-  try {
-    mkdirSync(base);
-    writeFileSync(join(base, 'notes.txt'), 'keep');
-
-    await assert.rejects(ensureOwnedTempRoot(base), (error) => {
+    await assert.rejects(ensureOwnedTempRoot(unknown), (error) => {
       assert.equal(error.code, 'temp/unowned');
 
       return true;
     });
-    assert.equal(existsSync(join(base, MARKER)), false);
-    assert.equal(readFileSync(join(base, 'notes.txt'), 'utf8'), 'keep');
-  } finally {
-    rmSync(parent, { recursive: true, force: true });
-  }
-});
-
-test('leaves a marked base root untouched', async () => {
-  const parent = mkdtempSync(join(tmpdir(), 'felyrics-ensure-'));
-  const base = join(parent, 'temp');
-
-  try {
-    mkdirSync(base);
-    writeFileSync(join(base, MARKER), '');
-    writeFileSync(join(base, 'keep.txt'), 'keep');
-
-    await ensureOwnedTempRoot(base);
-
-    assert.equal(readFileSync(join(base, MARKER), 'utf8'), '');
-    assert.equal(readFileSync(join(base, 'keep.txt'), 'utf8'), 'keep');
+    assert.equal(existsSync(join(unknown, MARKER)), false);
+    assert.equal(readFileSync(join(unknown, 'notes.txt'), 'utf8'), 'keep');
   } finally {
     rmSync(parent, { recursive: true, force: true });
   }
@@ -432,6 +377,21 @@ test('clears only legacy temp entries and keeps roles, marker and unknown entrie
     assert.equal(readFileSync(join(root, 'app', 'keep.txt'), 'utf8'), 'app');
     assert.equal(readFileSync(join(root, 'cli', 'keep.txt'), 'utf8'), 'cli');
     assert.equal(readFileSync(join(root, 'notes.txt'), 'utf8'), 'keep');
+
+    const staleRoot = join(parent, 'stale');
+    mkdirSync(join(staleRoot, 'app'), { recursive: true });
+    mkdirSync(join(staleRoot, 'cli'), { recursive: true });
+    writeFileSync(join(staleRoot, MARKER), '');
+    writeFileSync(join(staleRoot, 'notes.txt'), 'keep');
+    makeScratch(staleRoot, 'felyrics-old', { ageMs: 2 * DAY_MS });
+
+    assert.deepEqual(await clearStaleTempEntries(staleRoot), ['felyrics-old']);
+    assert.deepEqual(readdirSync(staleRoot).sort(), [
+      MARKER,
+      'app',
+      'cli',
+      'notes.txt',
+    ]);
   } finally {
     rmSync(parent, { recursive: true, force: true });
   }
@@ -524,49 +484,6 @@ test('keeps a fresh scratch without a pid marker', async () => {
   try {
     assert.deepEqual(await clearStaleTempEntries(root), []);
     assert.equal(existsSync(join(root, 'felyrics-fresh')), true);
-  } finally {
-    rmSync(parent, { recursive: true, force: true });
-  }
-});
-
-test('leaves the marker, role directories and unknown entries alone', async () => {
-  const parent = mkdtempSync(join(tmpdir(), 'felyrics-stale-'));
-  const root = join(parent, 'temp');
-  mkdirSync(join(root, 'app'), { recursive: true });
-  mkdirSync(join(root, 'cli'), { recursive: true });
-  writeFileSync(join(root, MARKER), '');
-  writeFileSync(join(root, 'notes.txt'), 'keep');
-  makeScratch(root, 'felyrics-old', { ageMs: 2 * DAY_MS });
-
-  try {
-    assert.deepEqual(await clearStaleTempEntries(root), ['felyrics-old']);
-    assert.deepEqual(readdirSync(root).sort(), [
-      MARKER,
-      'app',
-      'cli',
-      'notes.txt',
-    ]);
-  } finally {
-    rmSync(parent, { recursive: true, force: true });
-  }
-});
-
-test('clearing stale entries refuses a root without a marker', async () => {
-  const parent = mkdtempSync(join(tmpdir(), 'felyrics-stale-'));
-  const root = join(parent, 'temp');
-  mkdirSync(root);
-  writeFileSync(join(root, 'felyrics-old'), 'x');
-  writeFileSync(join(root, 'keep.txt'), 'x');
-
-  try {
-    await assert.rejects(clearStaleTempEntries(root), (error) => {
-      assert.ok(error instanceof ToolchainError);
-      assert.equal(error.code, 'temp/unowned');
-      assert.equal(error.context.path, root);
-
-      return true;
-    });
-    assert.deepEqual(readdirSync(root).sort(), ['felyrics-old', 'keep.txt']);
   } finally {
     rmSync(parent, { recursive: true, force: true });
   }

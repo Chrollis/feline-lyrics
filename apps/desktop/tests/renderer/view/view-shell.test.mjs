@@ -139,22 +139,25 @@ test('a failed stage tab activates the placeholder instead of view.focus', () =>
   assert.equal(focused.plan.ok, false);
   assert.deepEqual(focused.plan.data, { reason: 'not-open' });
   assert.equal(focused.state, state);
-});
 
-test('a failed dock tab activates the placeholder', () => {
-  let state = listed();
+  let dockState = listed();
+  dockState = navigate(dockState, {
+    capability: 'view.open',
+    view: 'inspector',
+  }).state;
+  dockState = navigate(dockState, {
+    capability: 'view.open',
+    view: 'tools',
+  }).state;
+  assert.equal(dockState.docks.right.activeId, TOOLS);
 
-  state = navigate(state, { capability: 'view.open', view: 'inspector' }).state;
-  state = navigate(state, { capability: 'view.open', view: 'tools' }).state;
-  assert.equal(state.docks.right.activeId, TOOLS);
+  dockState = shellNavigation.fail(dockState, INSPECTOR);
+  const dockActivated = shellNavigation.activate(dockState, INSPECTOR);
 
-  state = shellNavigation.fail(state, INSPECTOR);
-  const activated = shellNavigation.activate(state, INSPECTOR);
-
-  assert.equal(activated.docks.right.activeId, INSPECTOR);
-  assert.deepEqual(activated.docks.right.open, [INSPECTOR, TOOLS]);
-  assert.deepEqual(activated.failedViews, [INSPECTOR]);
-  assert.deepEqual(activated.reloads, {});
+  assert.equal(dockActivated.docks.right.activeId, INSPECTOR);
+  assert.deepEqual(dockActivated.docks.right.open, [INSPECTOR, TOOLS]);
+  assert.deepEqual(dockActivated.failedViews, [INSPECTOR]);
+  assert.deepEqual(dockActivated.reloads, {});
 });
 
 test('activation is a no-op for unknown, closed or already active views', () => {
@@ -308,10 +311,8 @@ test('reconcileDockStates repairs a stale active id and drops stale tabs', () =>
     right: { open: [INSPECTOR], activeId: INSPECTOR },
     bottom: { open: [], activeId: null },
   });
-});
 
-test('closeDockView ignores an unknown id', () => {
-  const states = {
+  const closedStates = {
     ...emptyDockStates(),
     left: {
       open: [PLAYER, SECOND],
@@ -319,5 +320,8 @@ test('closeDockView ignores an unknown id', () => {
     },
   };
 
-  assert.equal(closeDockView(states, 'left', `${PLUGIN_ID}/unknown`), states);
+  assert.equal(
+    closeDockView(closedStates, 'left', `${PLUGIN_ID}/unknown`),
+    closedStates,
+  );
 });

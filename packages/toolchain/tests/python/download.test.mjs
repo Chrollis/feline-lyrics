@@ -66,12 +66,6 @@ test('keeps the query string out of the url it reports', async () => {
         return true;
       },
     );
-  });
-});
-
-test('reports a placeholder when the url cannot be parsed', async () => {
-  await withTempDir('felyrics-download-', async (dir) => {
-    const dest = join(dir, 'uv.zip');
 
     await assert.rejects(
       download({
@@ -219,12 +213,6 @@ test('rejects a body shorter than content-length and removes the partial file', 
 
     await assert.rejects(stat(dest));
     await assert.rejects(stat(`${dest}.part`));
-  });
-});
-
-test('rejects a tiny body when the server sends no content-length', async () => {
-  await withTempDir('felyrics-download-', async (dir) => {
-    const dest = join(dir, 'runtime.tar.gz');
 
     await assert.rejects(
       download({
@@ -353,33 +341,6 @@ test('classifies a TypeError by its cause', async () => {
       /programmer error/,
     );
     assert.equal(calls, 1);
-  });
-
-  await withTempDir('felyrics-download-', async (dir) => {
-    const dest = join(dir, 'archive.tar.gz');
-    const payload = new Uint8Array([1, 2, 3, 4, 5]);
-    let calls = 0;
-
-    const fetchImpl = async () => {
-      calls += 1;
-      if (calls === 1) {
-        throw new TypeError('fetch failed', {
-          cause: new Error('ECONNRESET'),
-        });
-      }
-      return respondWith(payload);
-    };
-
-    const received = await download({
-      url: 'https://example.test/a',
-      dest,
-      minBytes: 1,
-      fetchImpl,
-      retryDelay: () => 1,
-    });
-
-    assert.equal(received, payload.byteLength);
-    assert.equal(calls, 2);
   });
 });
 

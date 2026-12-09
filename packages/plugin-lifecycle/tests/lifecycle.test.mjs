@@ -320,43 +320,69 @@ test('a manifest installed later joins the table as PENDING', async () => {
 });
 
 test('forceClose closes an active plugin and rejects its pending request', async (t) => {
-  const directory = await fixture(`
+  const ids = ['fixtures.one', 'fixtures.two'];
+  const channelsById = new Map();
+  const closesById = new Map();
+  const manifests = [];
+
+  for (const id of ids) {
+    const directory = await fixture(
+      id === ids[0]
+        ? `
 export async function activate(ctx) {
   ctx.method('hang', () => new Promise(() => {}));
 }
-`);
-  t.after(() => rm(directory, { recursive: true, force: true }));
+`
+        : ECHO,
+    );
+    t.after(() => rm(directory, { recursive: true, force: true }));
 
-  const channels = createPair();
-  servePlugin(channels.plugin);
+    const channels = createPair();
+    servePlugin(channels.plugin);
 
-  let closes = 0;
-  const originalClose = channels.host.close;
-  channels.host.close = () => {
-    closes += 1;
-    originalClose();
-  };
+    closesById.set(id, 0);
+    const originalClose = channels.host.close;
+    channels.host.close = () => {
+      closesById.set(id, closesById.get(id) + 1);
+      originalClose();
+    };
 
-  const handle = new PluginHandle(manifest(directory, { methods: ['hang'] }), {
-    createChannel: () => channels.host,
+    channelsById.set(id, channels.host);
+    manifests.push(
+      manifest(directory, {
+        id,
+        name: id,
+        methods: [id === ids[0] ? 'hang' : 'echo'],
+      }),
+    );
+  }
+
+  const hosts = new PluginHosts(manifests, {
+    createChannel: (pluginManifest) => channelsById.get(pluginManifest.id),
     activationTimeoutMs: 200,
   });
 
-  await handle.enable();
+  await hosts.enable('fixtures.one');
+  await hosts.enable('fixtures.two');
 
   const pending = assert.rejects(
-    handle.request('fixtures.echo/hang', {}),
+    hosts.handle('fixtures.one').request('fixtures.one/hang', {}),
     (error) => error.code === 'core/not-ready',
   );
 
-  handle.forceClose();
+  hosts.forceClose();
   await pending;
 
-  assert.equal(closes, 1);
-  assert.equal(handle.state, 'DISPOSED');
+  for (const id of ids) {
+    assert.equal(hosts.handle(id).state, 'DISPOSED');
+    assert.equal(closesById.get(id), 1);
+  }
 
-  handle.forceClose();
-  assert.equal(closes, 1);
+  hosts.forceClose();
+
+  for (const id of ids) {
+    assert.equal(closesById.get(id), 1);
+  }
 });
 
 test('forceClose ends an in-flight disable instead of waiting for it', async (t) => {
@@ -384,54 +410,6 @@ export async function activate(ctx) {
   await disabling;
 
   assert.equal(handle.state, 'DISPOSED');
-});
-
-test('PluginHosts.forceClose reaches every handle', async (t) => {
-  const ids = ['fixtures.one', 'fixtures.two'];
-  const directories = [];
-  const channelsById = new Map();
-  const closesById = new Map();
-  const manifests = [];
-
-  for (const id of ids) {
-    const directory = await fixture(ECHO);
-    directories.push(directory);
-    t.after(() => rm(directory, { recursive: true, force: true }));
-
-    const channels = createPair();
-    servePlugin(channels.plugin);
-
-    closesById.set(id, 0);
-    const originalClose = channels.host.close;
-    channels.host.close = () => {
-      closesById.set(id, closesById.get(id) + 1);
-      originalClose();
-    };
-
-    channelsById.set(id, channels.host);
-    manifests.push(manifest(directory, { id, name: id }));
-  }
-
-  const hosts = new PluginHosts(manifests, {
-    createChannel: (pluginManifest) => channelsById.get(pluginManifest.id),
-    activationTimeoutMs: 200,
-  });
-
-  await hosts.enable('fixtures.one');
-  await hosts.enable('fixtures.two');
-
-  hosts.forceClose();
-
-  for (const id of ids) {
-    assert.equal(hosts.handle(id).state, 'DISPOSED');
-    assert.equal(closesById.get(id), 1);
-  }
-
-  hosts.forceClose();
-
-  for (const id of ids) {
-    assert.equal(closesById.get(id), 1);
-  }
 });
 
 test('PluginHosts.remove drops a plugin that never started', async (t) => {

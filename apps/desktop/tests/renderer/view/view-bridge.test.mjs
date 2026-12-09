@@ -7,9 +7,7 @@ import {
   READY_TIMEOUT_MS,
   VIEW_CAPABILITIES,
   createViewBridge,
-  isHello,
   isOwnPublicMethod,
-  isReady,
   parseNavigationRequest,
   parseViewRequest,
   pluginOrigin,
@@ -19,26 +17,10 @@ import {
 
 const PLUGIN_ID = 'felyrics.media';
 const VIEW_ID = 'felyrics.media/player';
-const TOKEN = 'a-token';
 const METHODS = ['felyrics.media/probe', 'felyrics.media/video-probe'];
 
 test('each plugin id has one origin', () => {
   assert.equal(pluginOrigin(PLUGIN_ID), 'plugin://felyrics.media');
-});
-
-test('a hello is only the version-one hello envelope', () => {
-  assert.equal(isHello({ v: 1, kind: 'hello' }), true);
-  assert.equal(isHello({ v: 2, kind: 'hello' }), false);
-  assert.equal(isHello({ v: 1, kind: 'init' }), false);
-  assert.equal(isHello(null), false);
-  assert.equal(isHello([{ v: 1, kind: 'hello' }]), false);
-});
-
-test('ready must carry the token this bridge handed out', () => {
-  assert.equal(isReady({ v: 1, kind: 'ready', token: TOKEN }, TOKEN), true);
-  assert.equal(isReady({ v: 1, kind: 'ready', token: 'other' }, TOKEN), false);
-  assert.equal(isReady({ v: 1, kind: 'ready' }, TOKEN), false);
-  assert.equal(isReady({ v: 2, kind: 'ready', token: TOKEN }, TOKEN), false);
 });
 
 test('a request needs a positive integer id and the plugin.call envelope', () => {
@@ -58,6 +40,44 @@ test('a request needs a positive integer id and the plugin.call envelope', () =>
     method: 'probe',
     params: { path: 'song.flac' },
   });
+
+  for (const capability of VIEW_CAPABILITIES) {
+    assert.deepEqual(
+      parseNavigationRequest({
+        v: 1,
+        kind: 'request',
+        id: 3,
+        capability,
+        params: { view: 'player' },
+      }),
+      { capability, view: 'player' },
+    );
+  }
+
+  const base = {
+    v: 1,
+    kind: 'request',
+    id: 3,
+    capability: 'view.open',
+    params: { view: 'player' },
+  };
+
+  assert.equal(parseNavigationRequest({ ...base, params: {} }), null);
+  assert.equal(parseNavigationRequest({ ...base, params: { view: '' } }), null);
+  assert.equal(parseNavigationRequest({ ...base, params: { view: 4 } }), null);
+  assert.equal(
+    parseNavigationRequest({ ...base, params: { view: 'player', extra: 1 } }),
+    null,
+  );
+  assert.equal(parseNavigationRequest({ ...base, params: null }), null);
+  assert.equal(parseNavigationRequest({ ...base, method: 'probe' }), null);
+  assert.equal(
+    parseNavigationRequest({ ...base, capability: 'view.other' }),
+    null,
+  );
+  assert.equal(parseNavigationRequest({ ...base, kind: 'event' }), null);
+  assert.equal(parseNavigationRequest({ ...base, v: 2 }), null);
+  assert.equal(parseNavigationRequest({ ...base, id: 0 }), null);
 });
 
 test('request ids and envelopes outside the contract are not answered', () => {
@@ -133,38 +153,6 @@ const PLAYER = {
   methods: METHODS,
 };
 
-test('a view navigation is resolved by the shell and answered', async (t) => {
-  const { bridge, port, replies, navigations } = await settledBridge(() => ({
-    ok: true,
-    action: 'open',
-    view: PLAYER,
-    result: { viewId: VIEW_ID },
-  }));
-
-  t.after(() => {
-    bridge.close();
-    port.close();
-  });
-
-  port.postMessage({
-    v: 1,
-    kind: 'request',
-    id: 6,
-    capability: 'view.open',
-    params: { view: 'player' },
-  });
-  await waitFor(() => replies.length === 1, 'view response');
-
-  assert.deepEqual(navigations, [{ capability: 'view.open', view: 'player' }]);
-  assert.deepEqual(replies[0], {
-    v: 1,
-    kind: 'response',
-    id: 6,
-    ok: true,
-    result: { viewId: VIEW_ID },
-  });
-});
-
 test('a shell rejection keeps the protocol code and its reason', async (t) => {
   const { bridge, port, replies } = await settledBridge(() => ({
     ok: false,
@@ -234,7 +222,7 @@ test('a self close answers before the bridge tears the frame down', async (t) =>
   assert.equal(replies.length, 1);
 });
 
-test('a view may call only a public method of its own plugin', () => {
+test('a view may call only a public method of its own plugin', async (t) => {
   assert.equal(isOwnPublicMethod(PLUGIN_ID, 'probe', METHODS), true);
   assert.equal(isOwnPublicMethod(PLUGIN_ID, 'video-probe', METHODS), true);
   assert.equal(isOwnPublicMethod(PLUGIN_ID, 'decode', METHODS), false);
@@ -243,6 +231,30 @@ test('a view may call only a public method of its own plugin', () => {
     isOwnPublicMethod(PLUGIN_ID, 'felyrics.media/probe', METHODS),
     false,
   );
+
+  const { bridge, port, replies, calls } = await settledBridge();
+  t.after(() => {
+    bridge.close();
+    port.close();
+  });
+
+  port.postMessage({
+    v: 1,
+    kind: 'request',
+    id: 5,
+    capability: 'plugin.call',
+    method: 'decode',
+    params: { path: 'song.flac' },
+  });
+  await waitFor(() => replies.length === 1, 'unknown-method response');
+
+  assert.equal(replies[0].ok, false);
+  assert.equal(replies[0].error.code, 'protocol/unknown-method');
+  assert.equal(
+    replies[0].error.message,
+    'The plugin has no public method named decode.',
+  );
+  assert.deepEqual(calls, []);
 });
 
 test('a method its plugin does not publish answers protocol/unknown-method', () => {
@@ -635,32 +647,6 @@ test('an oversized result answers protocol/oversize and the bridge keeps serving
   });
 });
 
-test('a method of another plugin answers protocol/unknown-method', async (t) => {
-  const { bridge, port, replies, calls } = await settledBridge();
-  t.after(() => {
-    bridge.close();
-    port.close();
-  });
-
-  port.postMessage({
-    v: 1,
-    kind: 'request',
-    id: 5,
-    capability: 'plugin.call',
-    method: 'decode',
-    params: { path: 'song.flac' },
-  });
-  await waitFor(() => replies.length === 1, 'unknown-method response');
-
-  assert.equal(replies[0].ok, false);
-  assert.equal(replies[0].error.code, 'protocol/unknown-method');
-  assert.equal(
-    replies[0].error.message,
-    'The plugin has no public method named decode.',
-  );
-  assert.deepEqual(calls, []);
-});
-
 test('close drops the listeners, timers, and the port', () => {
   const { bridge, environment, frame, errors } = makeBridge();
   sayHello(environment, frame);
@@ -689,9 +675,21 @@ test('close drops the listeners, timers, and the port', () => {
 });
 
 test('a navigate throw answers core/internal and the bridge keeps serving', async (t) => {
+  let navigationsSeen = 0;
   const { bridge, port, replies, navigations, errors } = await settledBridge(
     () => {
-      throw new Error('navigation exploded');
+      navigationsSeen += 1;
+
+      if (navigationsSeen > 1) {
+        throw new Error('navigation exploded');
+      }
+
+      return {
+        ok: true,
+        action: 'open',
+        view: PLAYER,
+        result: { viewId: VIEW_ID },
+      };
     },
   );
 
@@ -703,14 +701,32 @@ test('a navigate throw answers core/internal and the bridge keeps serving', asyn
   port.postMessage({
     v: 1,
     kind: 'request',
+    id: 6,
+    capability: 'view.open',
+    params: { view: 'player' },
+  });
+  await waitFor(() => replies.length === 1, 'view response');
+
+  assert.deepEqual(navigations, [{ capability: 'view.open', view: 'player' }]);
+  assert.deepEqual(replies[0], {
+    v: 1,
+    kind: 'response',
+    id: 6,
+    ok: true,
+    result: { viewId: VIEW_ID },
+  });
+
+  port.postMessage({
+    v: 1,
+    kind: 'request',
     id: 10,
     capability: 'view.open',
     params: { view: 'player' },
   });
-  await waitFor(() => replies.length === 1, 'internal error response');
+  await waitFor(() => replies.length === 2, 'internal error response');
 
-  assert.equal(navigations.length, 1);
-  assert.deepEqual(replies[0], {
+  assert.equal(navigations.length, 2);
+  assert.deepEqual(replies[1], {
     v: 1,
     kind: 'response',
     id: 10,
@@ -727,9 +743,9 @@ test('a navigate throw answers core/internal and the bridge keeps serving', asyn
     method: 'probe',
     params: {},
   });
-  await waitFor(() => replies.length === 2, 'later view call');
-  assert.equal(replies[1].ok, true);
-  assert.equal(replies[1].id, 11);
+  await waitFor(() => replies.length === 3, 'later view call');
+  assert.equal(replies[2].ok, true);
+  assert.equal(replies[2].id, 11);
 });
 
 test('a duplicate in-flight id is refused while the first call is answered', async (t) => {

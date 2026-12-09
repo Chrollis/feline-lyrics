@@ -127,16 +127,12 @@ test('a Windows reserved device name cannot lead the derived id', async () => {
       return true;
     });
   }
-});
 
-test('a reserved word is fine away from the first segment', async () => {
-  const scoped = [
+  for (const [name, directory] of [
     ['@console/media', 'console.media'],
     ['@con-sole/media', 'con-sole.media'],
     ['@media/con', 'media.con'],
-  ];
-
-  for (const [name, directory] of scoped) {
+  ]) {
     const pkg = copy(BASE);
     pkg.name = name;
 
@@ -159,13 +155,11 @@ test('a plain name without publisher is refused', async () => {
   pkg.name = 'echo';
 
   await expectError('core/manifest-invalid', pkg);
-});
 
-test('a scoped name must not declare publisher', async () => {
-  const pkg = copy(BASE);
-  pkg.publisher = 'felyrics';
+  const scoped = copy(BASE);
+  scoped.publisher = 'felyrics';
 
-  const path = await fixture(pkg);
+  const path = await fixture(scoped);
 
   await assert.rejects(loadManifest(path), (error) => {
     assert.equal(error.code, 'core/manifest-invalid');
@@ -242,13 +236,11 @@ test('a python the plugin cannot run on is reported', async () => {
       return true;
     },
   );
-});
 
-test('the engine is not checked when no version is supplied', async () => {
-  const pkg = copy(BASE);
-  pkg.felyrics.engines.python = '>=99.0';
+  const unchecked = copy(BASE);
+  unchecked.felyrics.engines.python = '>=99.0';
 
-  const manifest = await loadManifest(await fixture(pkg));
+  const manifest = await loadManifest(await fixture(unchecked));
 
   assert.equal(manifest.enginesPython, '>=99.0');
 });
@@ -341,6 +333,11 @@ test('a dock view defaultLocation is required and known', async () => {
       'felyrics.contributes.dockViews[0].defaultLocation',
     ]);
   }
+
+  await expectIssuePaths(
+    stagePackage([{ ...STAGE_VIEW, defaultLocation: 'left' }]),
+    ['felyrics.contributes.stageViews[0].defaultLocation'],
+  );
 });
 
 test('dock view ids are unique within the plugin', async () => {
@@ -355,13 +352,6 @@ test('stage and dock views share one id space', async () => {
   pkg.felyrics.contributes.stageViews = [STAGE_VIEW];
 
   await expectIssuePaths(pkg, ['felyrics.contributes.dockViews[0].id']);
-});
-
-test('a stage view still refuses defaultLocation', async () => {
-  await expectIssuePaths(
-    stagePackage([{ ...STAGE_VIEW, defaultLocation: 'left' }]),
-    ['felyrics.contributes.stageViews[0].defaultLocation'],
-  );
 });
 
 test('unknown keys inside a dock view are refused', async () => {

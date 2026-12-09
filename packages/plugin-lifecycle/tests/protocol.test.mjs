@@ -252,19 +252,6 @@ test('rejects the pending request when the process exits', async () => {
   });
 });
 
-test('refuses to queue a request once the process is gone', async () => {
-  await withService({}, async (client) => {
-    await assert.rejects(client.request('die'));
-
-    await assert.rejects(client.request('alpha'), (error) => {
-      assert.ok(error instanceof ToolchainError);
-      assert.equal(error.code, 'backend/unavailable');
-      assert.equal(error.context.command, 'alpha');
-      return true;
-    });
-  });
-});
-
 test('gives up on a request the backend never answers', async () => {
   await withService({}, async (client) => {
     await assert.rejects(

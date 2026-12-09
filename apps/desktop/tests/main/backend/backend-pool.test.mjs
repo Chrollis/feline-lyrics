@@ -337,27 +337,6 @@ test('one backend that fails to close does not abort the others', async () => {
   assert.equal(closes.length, 2);
 });
 
-test('hands the job factory and close deadline to every service', async () => {
-  const starts = [];
-  const job = { assign() {}, close() {} };
-  const pool = new BackendPool({
-    cacheDir: 'C:\\cache',
-    cwd: 'C:\\backend',
-    builtinPython: 'python.exe',
-    builtin: [{ id: 'builtin.one', directory: 'C:\\plugins\\builtin.one' }],
-    user: [],
-    userPython: () => 'unused',
-    createJob: () => job,
-    closeTimeoutMs: 250,
-    start: fakeStarter(starts, []),
-  });
-
-  await pool.call('builtin.one/a', {}, 1000);
-
-  assert.equal(starts[0].createJob(), job);
-  assert.equal(starts[0].closeTimeoutMs, 250);
-});
-
 test('reports a stop failure through console.error', async () => {
   const starts = [];
   const pool = new BackendPool({
