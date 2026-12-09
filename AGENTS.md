@@ -14,6 +14,14 @@ and only then: they do one job, return a closing message and stop. A role is a
 preset, not a rank: it says what that agent writes and what it must not touch.
 The human schedules; the planner starts subagents; no subagent starts another.
 
+Codex mapping: the planner is this main thread; builder and reviewer are
+`spawn_agent` children with `fork_context: false`. Reuse one builder with
+`send_input` within a batch, and start a fresh reviewer for every review round.
+Use `wait_agent` only when the next planner action needs the result, and close
+completed agents with `close_agent`. Codex has no `team_task_get`, claim or
+complete step: the role and task travel in the spawn prompt. This mapping wins
+where older runbook text names those tools.
+
 | role | reads | writes | never | ends with |
 | --- | --- | --- | --- | --- |
 | planner | code, memories | `memories/notes/`, `memories/plans/`, code fixes, commits | findings | a decision list for the human |
@@ -29,8 +37,8 @@ The human schedules; the planner starts subagents; no subagent starts another.
 - A subagent's closing message goes to the planner, never straight to action: the
   planner quotes it to the human and re-checks its claim first (section 9).
   Durable handoffs still travel as files plus the human's words.
-- The operational details -- startup prompts, the three-part relay, the review
-  range, the task board -- are in `memories/notes/team-runbook.md`.
+- The operational details -- startup prompts, the three-part relay and the review
+  range -- are in `memories/notes/team-runbook.md`.
 
 ## 1. One step: plan, write, verify, report
 
@@ -114,6 +122,11 @@ The human schedules; the planner starts subagents; no subagent starts another.
 - When one name has two readings that lead to different work, ask which one is
   meant before searching. Research is for facts neither side has.
 - Facts the human cannot supply are checked against installed source or upstream.
+- On a network failure -- timeout, connection or DNS failure, 403, or another
+  fetch error -- do not guess from the failure. If the machine's Clash HTTP proxy
+  is available, retry that command once with `HTTP_PROXY`, `HTTPS_PROXY` and
+  `ALL_PROXY` set to `http://127.0.0.1:7890`. Do not make the proxy a global
+  default or apply it to local-only and unrelated commands.
 
 ## 6. Text comes through the harness, not the shell
 
@@ -145,14 +158,20 @@ The human schedules; the planner starts subagents; no subagent starts another.
 
 ## 9. Autonomy and the team
 
-- Long, self-contained work goes to a plain `subagent`, not a fork: a fork re-pays
-  this whole conversation, a subagent starts clean and returns only its result.
+- Long, self-contained work goes to `spawn_agent` with `fork_context: false`, not
+  `fork_thread`: the child starts without this conversation and returns only its
+  result.
 - The files a child touches count as files you announced.
 - Never run unattended: the planner runs a batch only when the human says so. A
-  step ends at the report; the next step waits for the human. Do not keep a turn
-  alive by waiting on a subagent or a poll.
-- The builder is persistent within a batch so it keeps the step's context; the
-  reviewer is fresh every round so the last verdict does not anchor it.
+  step ends at the report; the next step waits for the human. Use `wait_agent`
+  once with a long timeout only when the next action needs its result; do not
+  poll. Close completed agents when their work is no longer needed.
+- The builder is persistent within a batch through `send_input`, so it keeps the
+  batch context; the reviewer is a fresh `spawn_agent` every round so the last
+  verdict does not anchor it.
+- Codex does not create a separate read-only sandbox per role. Disjoint writes are
+  enforced by planner scheduling, and the planner checks `git status` around the
+  reviewer so the write boundary is visible.
 - A subagent's closing message is a claim, not evidence: the planner re-runs the
   acceptance command or spot-checks the numbers before it repeats them to the
   human. What the human never saw did not happen.
