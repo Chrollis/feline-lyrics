@@ -1,149 +1,376 @@
 import { existsSync } from 'node:fs';
-import { mkdir } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 
+import { execa } from 'execa';
+
+import { buildUvEnv } from '../layout/env.js';
+import { cachePaths } from '../layout/paths.js';
+import type { ToolchainPaths } from '../layout/paths.js';
+import { DEFAULT_MIRRORS } from '../mirrors.js';
 import { ToolchainError } from '../errors.js';
 import {
-  backendPaths,
-  type BackendPaths,
-  type ToolchainPaths,
-} from '../layout/paths.js';
-import type { ResolvedMirrorConfig } from '../mirrors.js';
-import { writePth } from './pth.js';
+  resolveActiveBackend,
+  resolveActivePlugin,
+  switchActivePlugin,
+  type ActivePluginPaths,
+} from './active.js';
+import { withBackendLock, type BackendLockOptions } from './backend-lock.js';
 import {
-  markerMatches,
-  readReadyMarker,
-  writeReadyMarker,
-  type ReadyMarker,
-} from './ready.js';
+  buildEnvironmentCandidate,
+  type BuiltEnvironment,
+  type EnvironmentBuildPhase,
+} from './environment-build.js';
+import { readProjectLock } from './environment.js';
+import { markerMatches, readReadyMarker, type ReadyMarker } from './ready.js';
+import { reclaimPluginEnvironment } from './retention.js';
+import { PYTHON_BUILD, currentTarget, type PlatformTarget } from './target.js';
 import {
-  createVenv,
-  installPackages,
+  runUv as executeUv,
+  type RunFrozenSync,
   type RunUv,
-  type UvContext,
+  type InstalledUvTool,
 } from './uv.js';
+import type { InstalledPythonTool } from './download-python.js';
 
-/**
- * One plugin's own environment: a venv beside the builtin one, built from the
- * same uv and the same interpreter, with the plugin's backend directory and the
- * host backend on its `.pth`.
- *
- * The interpreter is shared on purpose. A second copy of CPython per plugin
- * would buy isolation the process boundary already provides, at ~40 MB and an
- * extra download per plugin. The venv is still separate, so requirements cannot
- * collide.
- */
 export interface PluginEnvironmentOptions {
-  /** The shared layout: the uv binary and the builtin venv live here. */
   readonly paths: ToolchainPaths;
-  /** Where plugin environments are kept; one subdirectory per id. */
   readonly envRoot: string;
   readonly id: string;
-  /** The host backend plus the plugin's own `backend` directory. */
+  readonly projectDir: string;
   readonly importPaths: readonly string[];
-  readonly requirements: readonly string[];
-  /** A caller-owned scratch directory for uv; shared with the builtin run. */
   readonly tempDir: string;
-  readonly mirrors?: ResolvedMirrorConfig;
+  readonly target?: PlatformTarget;
   readonly run?: RunUv;
+  readonly sync?: RunFrozenSync;
   readonly onOutput?: (chunk: string, stream: 'stdout' | 'stderr') => void;
+  readonly onPhase?: (phase: EnvironmentBuildPhase) => void;
+  readonly signal?: AbortSignal;
+  readonly lock?: BackendLockOptions;
+  readonly force?: boolean;
+  readonly packageSources?: readonly string[];
+  readonly module: string;
+  readonly attribute: string;
+  readonly validate?: PluginEnvironmentValidator;
+  readonly runPython?: RunPluginPython;
+}
+
+export interface PluginPythonResult {
+  readonly exitCode: number | null;
+  readonly stdout: string;
+  readonly stderr: string;
+}
+
+export interface PluginPythonOptions {
+  readonly env: NodeJS.ProcessEnv;
   readonly signal?: AbortSignal;
 }
 
+export type RunPluginPython = (
+  pythonPath: string,
+  args: readonly string[],
+  options: PluginPythonOptions,
+) => Promise<PluginPythonResult>;
+
+export interface PluginValidationRequest {
+  readonly module: string;
+  readonly attribute: string;
+  readonly uvExe: string;
+  readonly env: NodeJS.ProcessEnv;
+  readonly runUv?: RunUv;
+  readonly runPython?: RunPluginPython;
+  readonly signal?: AbortSignal;
+}
+
+export type PluginEnvironmentValidator = (
+  paths: ActivePluginPaths,
+  request: PluginValidationRequest,
+) => Promise<void>;
+
 export interface PluginEnvironment {
   readonly root: string;
-  readonly paths: BackendPaths;
+  readonly paths: ActivePluginPaths;
   readonly python: string;
 }
 
-/** The layout of one plugin's environment; useful before provisioning it. */
-export function pluginEnvironmentPaths(
-  envRoot: string,
-  id: string,
-): BackendPaths {
-  return backendPaths(join(resolve(envRoot), id));
-}
-
-function markerFor(options: PluginEnvironmentOptions): ReadyMarker {
-  const imports = options.importPaths.map((directory) => resolve(directory));
+async function runPluginPython(
+  pythonPath: string,
+  args: readonly string[],
+  options: PluginPythonOptions,
+): Promise<PluginPythonResult> {
+  const result = await execa(pythonPath, [...args], {
+    reject: false,
+    env: options.env,
+    extendEnv: false,
+    ...(options.signal ? { cancelSignal: options.signal } : {}),
+  });
 
   return {
-    // Empty means "whatever this run settled on". A plugin environment has no
-    // doctor step of its own, so the marker only has to decide "the same inputs
-    // built this venv"; the versions are not compared.
-    uv: '',
-    python: '',
-    imports: imports.join('\n'),
-    requirements: options.requirements.join('\n'),
+    exitCode: result.exitCode ?? null,
+    stdout: result.stdout ?? '',
+    stderr: result.stderr ?? '',
+  };
+}
+
+export async function validatePluginEnvironment(
+  paths: ActivePluginPaths,
+  request: PluginValidationRequest,
+): Promise<void> {
+  const runUv = request.runUv ?? executeUv;
+
+  {
+    const checked = await runUv(
+      request.uvExe,
+      ['pip', 'check', '--python', paths.venvPython],
+      {
+        env: request.env,
+        ...(request.signal ? { signal: request.signal } : {}),
+      },
+    );
+
+    if (checked.status !== 0) {
+      throw new ToolchainError(
+        'uv/packages-failed',
+        'uv pip check failed for the plugin environment',
+        {
+          command: `uv pip check --python ${paths.venvPython}`,
+          reason: checked.stderr.trim().slice(0, 200),
+          ...(checked.status === null ? {} : { status: checked.status }),
+        },
+      );
+    }
+  }
+
+  const runPython = request.runPython ?? runPluginPython;
+  const imported = await runPython(
+    paths.venvPython,
+    [
+      '-c',
+      'import importlib, sys; target = getattr(importlib.import_module(sys.argv[1]), sys.argv[2]); raise SystemExit(0 if callable(target) else 1)',
+      request.module,
+      request.attribute,
+    ],
+    {
+      env: request.env,
+      ...(request.signal ? { signal: request.signal } : {}),
+    },
+  );
+
+  if (imported.exitCode !== 0) {
+    throw new ToolchainError(
+      'backend/unavailable',
+      `the plugin callable ${request.module}:${request.attribute} is not importable`,
+      {
+        command: `${paths.venvPython} -c import ${request.module}:${request.attribute}`,
+        reason: imported.stderr.trim().slice(0, 200),
+      },
+    );
+  }
+}
+
+function baseTools(
+  backendRoot: string,
+  marker: Awaited<ReturnType<typeof readReadyMarker>>,
+  uvExe: string,
+  uvId: string,
+  target: PlatformTarget,
+  platform: string,
+): { uv: InstalledUvTool; python: InstalledPythonTool } {
+  if (
+    marker?.uv === undefined ||
+    marker.pythonTool === undefined ||
+    marker.python === undefined
+  ) {
+    throw new Error('the active base environment is missing tool identity');
+  }
+
+  const pythonRoot = join(backendRoot, 'tools', 'python', marker.pythonTool);
+  const pythonPath = platform.startsWith('win32')
+    ? join(pythonRoot, 'python', target.venvPythonName)
+    : join(pythonRoot, 'python', 'bin', 'python3');
+  const tag = marker.pythonTool.split('-').at(-1) ?? '';
+
+  return {
+    uv: {
+      id: uvId,
+      root: dirname(uvExe),
+      uvExe,
+      version: marker.uv,
+    },
+    python: {
+      id: marker.pythonTool,
+      root: pythonRoot,
+      release: {
+        tag,
+        version: marker.python,
+        asset: '',
+        url: '',
+      },
+      pythonPath,
+    },
+  };
+}
+
+function pluginSnapshot(
+  root: string,
+  built: BuiltEnvironment,
+): ActivePluginPaths {
+  return {
+    pluginRoot: root,
+    activeManifest: {
+      v: 1,
+      environment: built.id,
+    },
+    environmentRoot: built.root,
+    venvDir: built.venvDir,
+    venvPython: built.venvPython,
+    sitePackages: built.sitePackages,
+    readyMarker: built.readyMarker,
   };
 }
 
 /**
- * Builds or reuses the venv for one plugin. Idempotent: a marker that matches
- * the same imports and requirements returns without running uv, which is what
- * makes "disable, then enable again" cheap.
+ * Reuses or builds one plugin environment from its frozen backend project and
+ * the currently active immutable base tools.
  */
-export async function provisionPluginEnvironment(
+async function provisionPluginEnvironmentLocked(
   options: PluginEnvironmentOptions,
 ): Promise<PluginEnvironment> {
-  const root = join(resolve(options.envRoot), options.id);
-  const paths = backendPaths(root);
-  const expected = markerFor(options);
+  const target = options.target ?? currentTarget();
+  const base = await resolveActiveBackend(options.paths.backendRoot, target);
+
+  if (base === null) {
+    throw new Error('the active base backend is not provisioned');
+  }
+
+  const baseMarker = await readReadyMarker(base);
 
   if (
-    existsSync(paths.venvPython) &&
-    markerMatches(await readReadyMarker(paths), expected)
+    baseMarker?.pythonAbi === undefined ||
+    baseMarker.platform === undefined
   ) {
-    return { root, paths, python: paths.venvPython };
+    throw new Error('the active base environment is missing platform identity');
   }
 
-  const shared = backendPaths(options.paths.backendRoot);
+  const tools = baseTools(
+    base.backendRoot,
+    baseMarker,
+    base.uvExe,
+    base.activeManifest.uv,
+    target,
+    baseMarker.platform,
+  );
+  const root = join(resolve(options.envRoot), options.id);
+  const project = await readProjectLock(options.projectDir);
+  const imports = [
+    ...new Set(options.importPaths.map((directory) => resolve(directory))),
+  ].sort();
+  const expectedMarker: ReadyMarker = {
+    uv: tools.uv.version,
+    python: tools.python.release.version,
+    imports: imports.join('\n'),
+    requirements: '',
+    lockHash: project.lockHash,
+    pythonAbi: baseMarker.pythonAbi,
+    pythonTool: tools.python.id,
+    baseEnvironment: base.activeManifest.baseEnvironment,
+    platform: baseMarker.platform,
+  };
+  const validationEnv = {
+    ...buildUvEnv({
+      tempDir: options.tempDir,
+      cacheDir: cachePaths(options.paths.cacheDir).uv,
+      pythonInstallDir: tools.python.root,
+      installMirror: DEFAULT_MIRRORS.python[0]!,
+      pythonBuild: PYTHON_BUILD,
+      packageIndex: options.packageSources?.[0] ?? DEFAULT_MIRRORS.packages[0]!,
+    }),
+  };
+  const validate = options.validate ?? validatePluginEnvironment;
+  const validateSnapshot = async (paths: ActivePluginPaths) =>
+    validate(paths, {
+      module: options.module,
+      attribute: options.attribute,
+      uvExe: tools.uv.uvExe,
+      env: {
+        ...validationEnv,
+        VIRTUAL_ENV: paths.venvDir,
+      },
+      ...(options.run === undefined ? {} : { runUv: options.run }),
+      ...(options.runPython === undefined
+        ? {}
+        : { runPython: options.runPython }),
+      ...(options.signal === undefined ? {} : { signal: options.signal }),
+    });
+  const current = await resolveActivePlugin(root, target);
+  const currentMarker =
+    current === null ? null : await readReadyMarker(current);
 
-  if (!existsSync(shared.uvExe)) {
-    throw new Error(`uv executable not found at ${shared.uvExe}`);
+  if (
+    options.force !== true &&
+    current !== null &&
+    markerMatches(currentMarker, expectedMarker) &&
+    existsSync(current.venvPython)
+  ) {
+    try {
+      await validateSnapshot(current);
+      return { root, paths: current, python: current.venvPython };
+    } catch {
+      // A broken active environment is rebuilt below.
+    }
   }
 
-  if (!existsSync(shared.venvPython)) {
+  const built = await buildEnvironmentCandidate({
+    kind: 'plugin',
+    paths: options.paths,
+    environmentsRoot: join(root, 'envs'),
+    projectDir: options.projectDir,
+    importPaths: options.importPaths,
+    pythonAbi: baseMarker.pythonAbi,
+    platform: baseMarker.platform,
+    uv: tools.uv,
+    python: tools.python,
+    tempDir: options.tempDir,
+    baseEnvironmentId: base.activeManifest.baseEnvironment,
+    target,
+    ...(options.run === undefined ? {} : { run: options.run }),
+    ...(options.sync === undefined ? {} : { sync: options.sync }),
+    ...(options.onOutput === undefined ? {} : { onOutput: options.onOutput }),
+    ...(options.onPhase === undefined ? {} : { onPhase: options.onPhase }),
+    ...(options.signal === undefined ? {} : { signal: options.signal }),
+    ...(current !== null || options.force === true ? { force: true } : {}),
+    ...(options.packageSources === undefined
+      ? {}
+      : { packageSources: options.packageSources }),
+  });
+
+  const candidate = pluginSnapshot(root, built);
+  await validateSnapshot(candidate);
+
+  await switchActivePlugin(root, { v: 1, environment: built.id }, target);
+
+  try {
+    await reclaimPluginEnvironment(root, target);
+  } catch {
+    // Environment retention is best-effort after the active switch succeeds.
+  }
+
+  const switched = await resolveActivePlugin(root, target);
+
+  if (switched === null) {
     throw new Error(
-      `the builtin interpreter is not ready at ${shared.venvPython}`,
+      `plugin active manifest was not published for ${options.id}`,
     );
   }
 
-  const context: UvContext = {
-    paths: options.paths,
-    tempDir: options.tempDir,
-    ...(options.run === undefined ? {} : { run: options.run }),
-    ...(options.onOutput === undefined ? {} : { onOutput: options.onOutput }),
-    ...(options.signal === undefined ? {} : { signal: options.signal }),
-  };
+  return { root, paths: switched, python: switched.venvPython };
+}
 
-  await mkdir(root, { recursive: true });
-  // The builtin venv's interpreter is the base for this one; uv resolves the
-  // real CPython behind it, so no second download is involved.
-  await createVenv(context, shared.venvPython, paths.venvDir);
-
-  try {
-    await installPackages(context, options.requirements, {
-      pythonExecutable: paths.venvPython,
-      ...(options.mirrors === undefined
-        ? {}
-        : { indexes: options.mirrors.packages }),
-    });
-
-    await writePth(paths, options.importPaths);
-    await writeReadyMarker(paths, expected);
-  } catch (error) {
-    // The venv itself is worth keeping: `--clear` replaces it next time, and
-    // deleting a directory the next run will overwrite only risks a lock on
-    // Windows. The marker stays absent, so a failed run never looks ready.
-    throw error instanceof ToolchainError
-      ? error
-      : new ToolchainError(
-          'uv/venv-failed',
-          `the environment for ${options.id} was not completed`,
-          { reason: String(error) },
-        );
-  }
-
-  return { root, paths, python: paths.venvPython };
+export function provisionPluginEnvironment(
+  options: PluginEnvironmentOptions,
+): Promise<PluginEnvironment> {
+  return withBackendLock(
+    options.paths.backendRoot,
+    () => provisionPluginEnvironmentLocked(options),
+    options.lock,
+  );
 }

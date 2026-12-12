@@ -1,13 +1,15 @@
 import { app } from 'electron';
-import { join, resolve } from 'node:path';
+import { resolve } from 'node:path';
 
 import {
   assertWritableRoots,
-  backendPaths,
   defaultSettings,
   ensureSettingsFile,
   loadSettings,
+  resolveActiveBackend,
+  resolveActivePlugin,
   resolveSettingsPath,
+  ToolchainError,
   type Settings,
   type SettingsInputs,
   type ToolchainPaths,
@@ -109,21 +111,39 @@ export function resolvePaths(): ToolchainPaths {
   };
 }
 
-function createPool(plugins: BackendPlugins): BackendService {
+async function createPool(plugins: BackendPlugins): Promise<BackendService> {
+  const active = await resolveActiveBackend(plugins.host.backendRoot);
+
+  if (active === null) {
+    throw new ToolchainError(
+      'backend/not-provisioned',
+      `no active backend manifest at ${plugins.host.backendRoot}`,
+    );
+  }
+
   return new BackendPool({
     cacheDir: plugins.host.cacheDir,
-    cwd: plugins.host.backendRoot,
-    builtinPython: backendPaths(plugins.host.backendRoot).venvPython,
+    cwd: active.backendRoot,
+    builtinPython: active.venvPython,
     builtin: plugins.builtin,
     user: plugins.user,
-    userPython: (id) =>
-      backendPaths(join(plugins.host.pluginEnvsRoot, id)).venvPython,
+    userPython: async (id) => {
+      const pluginRoot = resolve(plugins.host.pluginEnvsRoot, id);
+      const active = await resolveActivePlugin(pluginRoot);
+
+      if (active === null) {
+        throw new ToolchainError(
+          'backend/not-provisioned',
+          `no active environment manifest for plugin ${id}`,
+        );
+      }
+
+      return active.venvPython;
+    },
     // On Windows every backend gets a job; its tree dies with the handle even
     // when this process cannot run `taskkill`. Other platforms rely on the
     // process group the service creates for itself.
-    ...(process.platform === 'win32'
-      ? { createJob: createProcessJob }
-      : {}),
+    ...(process.platform === 'win32' ? { createJob: createProcessJob } : {}),
   });
 }
 

@@ -16,10 +16,6 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 // under a plugin root, so only the checkout can name it.
 const hostBackend = join(root, 'apps', 'desktop', 'backend');
 const pluginsRoot = join(root, 'plugins');
-
-// Optional: the checkout's own mirror list. The app keeps its file in userData;
-// here the repository root is the one place a developer would look, and the file
-// is ignored by git so a local mirror does not travel with the code.
 const mirrorsPath = join(root, 'mirrors.json');
 const settingsPath = join(root, 'settings.json');
 
@@ -83,9 +79,7 @@ function environment(toolchain) {
   return {
     specs,
     importPaths: [hostBackend, ...backends],
-    requirements: [
-      ...new Set(specs.flatMap((spec) => spec.requirements)),
-    ],
+    requirements: [...new Set(specs.flatMap((spec) => spec.requirements))],
   };
 }
 
@@ -148,7 +142,6 @@ async function setup(toolchain) {
     fail(`cannot use ${mirrorsPath}: ${error.code ?? ''} ${error.message}`);
   }
 
-  // Reclaim what a killed CLI run left before asking for new scratch.
   try {
     await toolchain.ensureOwnedTempRoot(paths.tempDir);
     await toolchain.clearStaleTempEntries(
@@ -159,24 +152,32 @@ async function setup(toolchain) {
     fail(`cannot clean ${paths.tempDir}: ${error.code ?? ''} ${error.message}`);
   }
 
-  // The scratch directory is the caller's: the toolchain never remembers it,
-  // so a killed run cannot leave a directory behind that nobody owns.
-  const marker = await toolchain.withTempDir('felyrics-', (tempDir) =>
-    toolchain.provision({
-      paths,
-      tempDir,
-      requirements: env.requirements,
-      importPaths: env.importPaths,
-      mirrors,
-      onOutput: (chunk, stream) => {
-        (stream === 'stdout' ? process.stdout : process.stderr).write(chunk);
-      },
-    }),
+  const active = await toolchain.withTempDir(
+    'felyrics-',
+    (tempDir) =>
+      toolchain.setupBaseEnvironment({
+        paths,
+        projectDir: hostBackend,
+        importPaths: env.importPaths,
+        requirements: env.requirements,
+        plugins: env.specs,
+        tempDir,
+        mirrors,
+        onStage: (stage) => console.log(`step: ${stage}`),
+        onProgress: (step, received, total) => {
+          const suffix = total === null ? '' : ` / ${total}`;
+          console.log(`${step}: ${received}${suffix}`);
+        },
+        onOutput: (chunk, stream) => {
+          (stream === 'stdout' ? process.stdout : process.stderr).write(chunk);
+        },
+      }),
     toolchain.tempRoleRoot(paths.tempDir, 'cli'),
   );
 
-  console.log(`ready: uv ${marker.uv}, python ${marker.python}`);
-  console.log(`imports: ${marker.imports.split('\n').join(', ')}`);
+  console.log(`active uv: ${active.activeManifest.uv}`);
+  console.log(`active base: ${active.activeManifest.baseEnvironment}`);
+  console.log(`python: ${active.venvPython}`);
 }
 
 async function clean(toolchain) {
@@ -202,10 +203,45 @@ async function doctor(toolchain) {
   console.log(`tempDir: ${paths.tempDir}`);
 
   const env = environment(toolchain);
-  const report = await toolchain.doctor(paths, {
+  let active;
+
+  try {
+    active = await toolchain.resolveActiveBackend(paths.backendRoot);
+  } catch (error) {
+    fail(`cannot resolve ${paths.backendRoot}: ${error.message}`);
+  }
+
+  if (active === null) {
+    fail(
+      `backend is not provisioned: missing active.json under ${paths.backendRoot}`,
+    );
+  }
+
+  let project;
+  let marker;
+
+  try {
+    project = await toolchain.readProjectLock(hostBackend);
+    marker = await toolchain.readReadyMarker(active);
+  } catch (error) {
+    fail(`cannot read the active environment: ${error.message}`);
+  }
+
+  if (marker?.pythonTool === undefined) {
+    fail('the active environment has no immutable Python tool identity');
+  }
+
+  const report = await toolchain.doctor(active, {
     requirements: env.requirements,
     importPaths: env.importPaths,
     plugins: env.specs,
+    environment: {
+      lockHash: project.lockHash,
+      pythonAbi: toolchain.currentPythonAbi(),
+      pythonTool: marker.pythonTool,
+      platform: toolchain.currentTargetKey(),
+    },
+    pythonVersion: marker.python,
   });
 
   for (const check of report.checks) {
@@ -217,8 +253,20 @@ async function doctor(toolchain) {
   process.exitCode = report.ok ? 0 : 1;
 }
 
-function runPython(toolchain, args) {
-  const backend = toolchain.backendPaths(paths.backendRoot);
+async function runPython(toolchain, args) {
+  let backend;
+
+  try {
+    backend = await toolchain.resolveActiveBackend(paths.backendRoot);
+  } catch (error) {
+    fail(`cannot resolve ${paths.backendRoot}: ${error.message}`);
+  }
+
+  if (backend === null) {
+    fail(
+      `backend is not provisioned: missing active.json under ${paths.backendRoot}`,
+    );
+  }
 
   if (!existsSync(backend.venvPython)) {
     fail(
@@ -238,7 +286,11 @@ const toolchain = await loadToolchain();
 const paths = await loadPaths(toolchain);
 
 if (args[0] === '--setup') {
-  await setup(toolchain);
+  try {
+    await setup(toolchain);
+  } catch (error) {
+    fail(`setup failed: ${error.code ?? ''} ${error.message}`);
+  }
 } else if (args[0] === '--doctor') {
   await doctor(toolchain);
 } else if (args[0] === '--clean') {
@@ -249,5 +301,5 @@ if (args[0] === '--setup') {
   );
   process.exitCode = 1;
 } else {
-  runPython(toolchain, args);
+  await runPython(toolchain, args);
 }

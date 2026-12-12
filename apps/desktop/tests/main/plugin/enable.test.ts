@@ -3,7 +3,7 @@ import { test } from 'vitest';
 
 import {
   UserPluginController,
-  readPluginRequirements,
+  readPluginProject,
 } from '../../../src/main/plugin/enable.ts';
 
 function manifest(overrides) {
@@ -15,28 +15,45 @@ function manifest(overrides) {
   };
 }
 
-test('a missing requirements file is a manifest error, not a crash', () => {
+test('a missing frozen project is a manifest error, not a crash', async () => {
   const missing = Object.assign(new Error('no such file'), { code: 'ENOENT' });
 
-  assert.throws(
-    () => readPluginRequirements('someone.plugin', 'backend', () => {
+  await assert.rejects(
+    readPluginProject('someone.plugin', 'backend', async () => {
       throw missing;
     }),
     (error) =>
       error.code === 'core/manifest-invalid' &&
-      error.message.includes('backend/requirements.txt is missing'),
+      error.message.includes('backend/uv.lock project is invalid'),
   );
 });
 
-test('another read error is passed through unchanged', () => {
+test('an invalid project lock keeps a clear manifest error', async () => {
   const denied = Object.assign(new Error('denied'), { code: 'EACCES' });
 
-  assert.throws(
-    () => readPluginRequirements('someone.plugin', 'backend', () => {
+  await assert.rejects(
+    readPluginProject('someone.plugin', 'backend', async () => {
       throw denied;
     }),
-    (error) => error === denied,
+    (error) =>
+      error.code === 'core/manifest-invalid' &&
+      error.message.includes('denied'),
   );
+});
+
+test('a TypeScript-only plugin skips environment provisioning', async () => {
+  let provisions = 0;
+  const controller = new UserPluginController(
+    () => manifest(),
+    actions({
+      provision: async () => {
+        provisions += 1;
+      },
+    }),
+  );
+
+  await controller.enable('someone.plugin');
+  assert.equal(provisions, 0);
 });
 
 function gone(id) {
@@ -235,12 +252,9 @@ test('an enable during an uninstall waits, then fails without provisioning', asy
 });
 
 test('a builtin or unknown id keeps the core/not-ready error', async () => {
-  const controller = new UserPluginController(
-    () => {
-      throw gone('builtin.one');
-    },
-    actions(),
-  );
+  const controller = new UserPluginController(() => {
+    throw gone('builtin.one');
+  }, actions());
 
   await assert.rejects(
     controller.uninstall('builtin.one', async () => []),

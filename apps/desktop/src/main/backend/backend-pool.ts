@@ -29,7 +29,7 @@ export interface BackendPoolOptions {
   readonly builtin: readonly PooledPlugin[];
   readonly user: readonly PooledPlugin[];
   /** The interpreter of one user plugin's environment, provisioned earlier. */
-  readonly userPython: (id: string) => string;
+  readonly userPython: (id: string) => string | Promise<string>;
   /** The OS container for one backend tree; the desktop app supplies a job. */
   readonly createJob?: () => ServiceJob;
   /** How long a close lets a backend exit before it is killed. */
@@ -38,7 +38,10 @@ export interface BackendPoolOptions {
   readonly start?: (options: ServiceOptions) => ServiceClient;
 }
 
-function hostArgs(cacheDir: string, plugins: readonly PooledPlugin[]): string[] {
+function hostArgs(
+  cacheDir: string,
+  plugins: readonly PooledPlugin[],
+): string[] {
   const args = ['-m', 'felyrics_host', '--cache', cacheDir];
 
   for (const plugin of plugins) {
@@ -121,11 +124,22 @@ export class BackendPool {
     }
 
     this.#builtinPending ??= Promise.resolve()
-      .then(() => this.#start(this.#serviceOptions(this.#options.builtinPython, this.#options.builtin, 'builtin')))
+      .then(() =>
+        this.#start(
+          this.#serviceOptions(
+            this.#options.builtinPython,
+            this.#options.builtin,
+            'builtin',
+          ),
+        ),
+      )
       .then(async (service) => {
         if (this.#closed) {
           await service.close();
-          throw new BackendError('core/not-ready', 'the backend pool is closed');
+          throw new BackendError(
+            'core/not-ready',
+            'the backend pool is closed',
+          );
         }
 
         this.#builtin = service;
@@ -154,15 +168,22 @@ export class BackendPool {
 
     const plugin = this.#userById.get(id)!;
     const launching = Promise.resolve()
-      .then(() =>
+      .then(async () =>
         this.#start(
-          this.#serviceOptions(this.#options.userPython(id), [plugin], id),
+          this.#serviceOptions(
+            await this.#options.userPython(id),
+            [plugin],
+            id,
+          ),
         ),
       )
       .then(async (service) => {
         if (this.#closed) {
           await service.close();
-          throw new BackendError('core/not-ready', 'the backend pool is closed');
+          throw new BackendError(
+            'core/not-ready',
+            'the backend pool is closed',
+          );
         }
 
         this.#user.set(id, service);
@@ -276,9 +297,10 @@ export class BackendPool {
   async close(): Promise<number | null> {
     this.#closed = true;
 
-    const pending = [this.#builtinPending, ...this.#userPending.values()].filter(
-      (entry): entry is Promise<ServiceClient> => entry !== null,
-    );
+    const pending = [
+      this.#builtinPending,
+      ...this.#userPending.values(),
+    ].filter((entry): entry is Promise<ServiceClient> => entry !== null);
 
     await Promise.all(pending.map((entry) => entry.catch(() => undefined)));
 

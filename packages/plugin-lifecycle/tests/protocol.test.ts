@@ -391,8 +391,12 @@ test('kills a backend that ignores EOF within the close deadline', async () => {
   await withService(
     {
       extraArgs: ['--ignore-eof'],
-      closeTimeoutMs: 100,
-      killTimeoutMs: 5_000,
+      closeTimeoutMs: 50,
+      killTimeoutMs: 1_000,
+      killTree: async (pid) => {
+        process.kill(pid);
+        return true;
+      },
       onStopError: (error) => stopErrors.push(error),
     },
     async (client) => {
@@ -413,7 +417,7 @@ test('kills a backend that ignores EOF within the close deadline', async () => {
       assert.ok(error instanceof ToolchainError);
       assert.equal(error.code, 'backend/unavailable');
       assert.match(error.message, /the service is closing/);
-      assert.ok(elapsed < 5_000, `close took ${elapsed} ms`);
+      assert.ok(elapsed < 2_000, `close took ${elapsed} ms`);
       assert.ok(code === null || typeof code === 'number');
       assert.deepEqual(stopErrors, []);
     },

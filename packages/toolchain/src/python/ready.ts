@@ -19,6 +19,12 @@ export interface ReadyMarker {
    * the venv stays behind.
    */
   readonly requirements: string;
+  readonly lockHash?: string;
+  readonly pythonAbi?: string;
+  readonly pythonTool?: string;
+  readonly baseEnvironment?: string;
+  readonly platform?: string;
+  readonly createdAt?: number;
 }
 
 function isReadyMarker(value: unknown): value is ReadyMarker {
@@ -32,13 +38,21 @@ function isReadyMarker(value: unknown): value is ReadyMarker {
     typeof record.uv === 'string' &&
     typeof record.python === 'string' &&
     typeof record.imports === 'string' &&
-    typeof record.requirements === 'string'
+    typeof record.requirements === 'string' &&
+    (record.lockHash === undefined || typeof record.lockHash === 'string') &&
+    (record.pythonAbi === undefined || typeof record.pythonAbi === 'string') &&
+    (record.pythonTool === undefined ||
+      typeof record.pythonTool === 'string') &&
+    (record.baseEnvironment === undefined ||
+      typeof record.baseEnvironment === 'string') &&
+    (record.platform === undefined || typeof record.platform === 'string') &&
+    (record.createdAt === undefined || typeof record.createdAt === 'number')
   );
 }
 
 /** Reads the marker; a missing or broken file means "not ready", not an error. */
 export async function readReadyMarker(
-  paths: BackendPaths,
+  paths: Pick<BackendPaths, 'readyMarker'>,
 ): Promise<ReadyMarker | null> {
   let text: string;
 
@@ -67,13 +81,20 @@ export function markerMatches(
   // `uv` works the same way now that its source follows `latest`.
   const python = expected.python === '' || marker?.python === expected.python;
   const uv = expected.uv === '' || marker?.uv === expected.uv;
+  const optional = (field: keyof ReadyMarker): boolean =>
+    expected[field] === undefined || marker?.[field] === expected[field];
 
   return (
     marker !== null &&
     uv &&
     python &&
     marker.imports === expected.imports &&
-    marker.requirements === expected.requirements
+    marker.requirements === expected.requirements &&
+    optional('lockHash') &&
+    optional('pythonAbi') &&
+    optional('pythonTool') &&
+    optional('baseEnvironment') &&
+    optional('platform')
   );
 }
 
@@ -83,7 +104,7 @@ export function markerMatches(
  * question for `--doctor`.
  */
 export async function isReady(
-  paths: BackendPaths,
+  paths: Pick<BackendPaths, 'uvExe' | 'venvPython' | 'readyMarker'>,
   expected: ReadyMarker,
 ): Promise<boolean> {
   if (!existsSync(paths.uvExe) || !existsSync(paths.venvPython)) {
@@ -98,7 +119,7 @@ export async function isReady(
  * body has been written.
  */
 export async function writeReadyMarker(
-  paths: BackendPaths,
+  paths: Pick<BackendPaths, 'readyMarker'>,
   marker: ReadyMarker,
 ): Promise<void> {
   await commitStaged(paths.readyMarker, 'replace-file', async (staging) =>

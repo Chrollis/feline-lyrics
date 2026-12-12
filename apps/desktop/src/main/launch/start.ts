@@ -171,6 +171,7 @@ export function createBoot(options: BootOptions): Boot {
         // Re-read on every attempt: the progress window offers "Open config", and
         // Retry is how the user gets the edited file picked up.
         mirrors = await loadOrCreateMirrorConfig(userDataDir);
+        options.setMirrors(mirrors);
       } catch (error) {
         const failure = describeFailure(error);
         publishStatus({
@@ -183,8 +184,6 @@ export function createBoot(options: BootOptions): Boot {
         });
         throw error;
       }
-
-      options.setMirrors(mirrors);
 
       const attempt = beginStartup((signal) =>
         runStartup({

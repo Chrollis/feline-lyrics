@@ -117,7 +117,7 @@ export const MIN_DOWNLOAD_BYTES = 1024 ** 2;
  * The target this process runs on. `SUPPORTED_TARGETS` is checked first, so a
  * table row we know the filename of does not silently start running.
  */
-export function currentTarget(): PlatformTarget {
+export function currentTargetKey(): TargetKey {
   const key = `${process.platform}-${process.arch}`;
 
   if (!SUPPORTED_TARGETS.includes(key as TargetKey)) {
@@ -128,5 +128,19 @@ export function currentTarget(): PlatformTarget {
     );
   }
 
-  return TARGETS[key as TargetKey];
+  return key as TargetKey;
+}
+
+export function currentTarget(): PlatformTarget {
+  return TARGETS[currentTargetKey()];
+}
+
+export function currentPythonAbi(): string {
+  const [major, minor] = PYTHON_SHORT_VERSION.split('.');
+
+  if (major === undefined || minor === undefined) {
+    throw new Error(`invalid Python short version: ${PYTHON_SHORT_VERSION}`);
+  }
+
+  return `cp${major}${minor}`;
 }

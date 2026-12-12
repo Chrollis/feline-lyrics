@@ -2,6 +2,7 @@ import { app, net } from 'electron';
 import { join } from 'node:path';
 
 import type { ResolvedMirrorConfig } from '@felyrics/toolchain';
+
 import { APP_ENTRY_URL } from './protocol/app-assets.js';
 import { pickFile } from './shell/dialog.js';
 import { pluginFrameOrigin, shellNavigationOrigins } from './shell/origins.js';
@@ -16,7 +17,10 @@ import { hostPaths, shutdownBackend } from './backend/backend.js';
 import { registerIpcMain } from './ipc.js';
 import { createBoot } from './launch/start.js';
 import { createQuitController } from './launch/quit.js';
-import { parseSelfTestArgs, runPackagedKoffiSmoke } from './launch/self-test.js';
+import {
+  parseSelfTestArgs,
+  runPackagedKoffiSmoke,
+} from './launch/self-test.js';
 import { createPluginRuntime } from './plugin/runtime.js';
 
 // A packaged self-test launch gets its own userData before the single-instance

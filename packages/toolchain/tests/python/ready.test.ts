@@ -6,12 +6,14 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { test } from 'vitest';
 
 import {
   backendPaths,
+  environmentId,
   isReady,
+  markerMatches,
   readReadyMarker,
   withTempDir,
   writeReadyMarker,
@@ -23,6 +25,27 @@ const MARKER = {
   imports: 'C:\\app\\imports',
   requirements: 'av==19.0.2\nnumpy==2.5.5',
 };
+
+test('uv and python patch changes affect readiness, not environment identity', () => {
+  const fingerprint = {
+    format: 1 as const,
+    pythonAbi: 'cp312',
+    platform: 'win32-x64',
+    lockHash: 'a'.repeat(64),
+    importPaths: [resolve('imports')],
+  };
+  const identity = environmentId(fingerprint);
+  const marker = {
+    ...MARKER,
+    imports: fingerprint.importPaths.join('\n'),
+    requirements: '',
+  };
+
+  assert.equal(environmentId(fingerprint), identity);
+  assert.equal(markerMatches(marker, marker), true);
+  assert.equal(markerMatches({ ...marker, uv: '0.13.9' }, marker), false);
+  assert.equal(markerMatches({ ...marker, python: '3.12.16' }, marker), false);
+});
 
 async function withBackend(fn) {
   await withTempDir('felyrics-ready-', async (dir) => {
@@ -90,10 +113,7 @@ test('an empty expected python accepts the patch the install picked', async () =
     );
     assertNoStagingResidue(dirname(paths.readyMarker));
 
-    assert.equal(
-      await isReady(paths, { ...MARKER, python: '' }),
-      true,
-    );
+    assert.equal(await isReady(paths, { ...MARKER, python: '' }), true);
     assert.equal(await isReady(paths, MARKER), false);
   });
 });

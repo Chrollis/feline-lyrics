@@ -1,6 +1,6 @@
 import { BackendError } from '@felyrics/plugin-lifecycle';
 import type { PluginManifest } from '@felyrics/plugin-manifest';
-import { readRequirements } from '@felyrics/toolchain';
+import { readProjectLock, type ProjectLock } from '@felyrics/toolchain';
 
 import type { PluginSummary } from '../../preload/api.js';
 
@@ -19,27 +19,23 @@ export function planUserEnable(manifest: PluginManifest): UserEnablePlan {
 }
 
 /**
- * Reads a user plugin's requirements, naming the missing file as a manifest
- * error. `readRequirements` throws ENOENT, which the IPC layer would flatten
- * into `ipc/unexpected`; the builtin path already treats a missing file as
- * `core/manifest-invalid`, and the two must read the same to the user.
+ * Reads a user plugin's frozen project contract, naming missing or empty files
+ * as a manifest error instead of leaking a raw ENOENT through IPC.
  */
-export function readPluginRequirements(
+export async function readPluginProject(
   id: string,
   backendDirectory: string,
-  read: (directory: string) => readonly string[] = readRequirements,
-): readonly string[] {
+  read: (directory: string) => Promise<ProjectLock> = readProjectLock,
+): Promise<ProjectLock> {
   try {
-    return read(backendDirectory);
+    return await read(backendDirectory);
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
-      throw new BackendError(
-        'core/manifest-invalid',
-        `${id}: backend/requirements.txt is missing`,
-      );
-    }
-
-    throw error;
+    throw new BackendError(
+      'core/manifest-invalid',
+      `${id}: backend/uv.lock project is invalid: ${
+        error instanceof Error ? error.message : String(error)
+      }`,
+    );
   }
 }
 

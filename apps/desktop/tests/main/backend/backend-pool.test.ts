@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
 
+import { ToolchainError } from '@felyrics/toolchain';
+
 import { BackendPool } from '../../../src/main/backend/backend-pool.ts';
 
 function fakeStarter(starts, closes) {
@@ -80,10 +82,7 @@ test('a user plugin gets its own process and interpreter', async () => {
   await pool.call('someone.echo/echo', { value: 2 }, 1000);
 
   assert.equal(starts.length, 1);
-  assert.equal(
-    starts[0].pythonExe,
-    'C:\\envs\\someone.echo\\venv\\python.exe',
-  );
+  assert.equal(starts[0].pythonExe, 'C:\\envs\\someone.echo\\venv\\python.exe');
   assert.deepEqual(starts[0].args, [
     '-m',
     'felyrics_host',
@@ -94,6 +93,46 @@ test('a user plugin gets its own process and interpreter', async () => {
     '--plugin-dir',
     'C:\\user\\someone.echo',
   ]);
+});
+
+test('a user interpreter is resolved asynchronously on demand', async () => {
+  const starts = [];
+  const pool = new BackendPool({
+    cacheDir: 'C:\\cache',
+    cwd: 'C:\\backend',
+    builtinPython: 'python.exe',
+    builtin: [],
+    user: [{ id: 'someone.echo', directory: 'C:\\user\\someone.echo' }],
+    userPython: async () => 'C:\\active\\envs\\env-one\\venv\\python.exe',
+    start: fakeStarter(starts, []),
+  });
+
+  await pool.call('someone.echo/echo', {}, 1000);
+  assert.equal(
+    starts[0].pythonExe,
+    'C:\\active\\envs\\env-one\\venv\\python.exe',
+  );
+});
+
+test('an unresolved plugin active environment fails clearly', async () => {
+  const pool = new BackendPool({
+    cacheDir: 'C:\\cache',
+    cwd: 'C:\\backend',
+    builtinPython: 'python.exe',
+    builtin: [],
+    user: [{ id: 'someone.echo', directory: 'C:\\user\\someone.echo' }],
+    userPython: async () => {
+      throw new ToolchainError(
+        'backend/not-provisioned',
+        'no active environment manifest',
+      );
+    },
+  });
+
+  await assert.rejects(
+    pool.call('someone.echo/echo', {}, 1000),
+    (error) => error.code === 'backend/not-provisioned',
+  );
 });
 
 test('an unknown plugin id fails before spawning anything', async () => {
@@ -158,8 +197,7 @@ test('a plugin installed at runtime joins the user routes', async () => {
   );
 
   assert.throws(
-    () =>
-      pool.addUser({ id: 'fixtures.echo', directory: 'C:\\user\\other' }),
+    () => pool.addUser({ id: 'fixtures.echo', directory: 'C:\\user\\other' }),
     { code: 'core/duplicate-id' },
   );
 });

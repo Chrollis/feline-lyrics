@@ -4,10 +4,10 @@ import { dirname, join, resolve } from 'node:path';
 import { test } from 'vitest';
 
 import {
-  backendPaths,
   doctor,
   PTH_FILENAME,
   PYTHON_VERSION,
+  resolveActiveBackend,
   UV_VERSION,
   withTempDir,
   writeReadyMarker,
@@ -27,7 +27,18 @@ async function withBackend(fn) {
       cacheDir: join(root, 'cache'),
       backendRoot: join(root, 'backend'),
     };
-    const backend = backendPaths(toolchain.backendRoot);
+    mkdirSync(toolchain.backendRoot, { recursive: true });
+    writeFileSync(
+      join(toolchain.backendRoot, 'active.json'),
+      JSON.stringify({
+        v: 1,
+        uv: 'uv-test',
+        baseEnvironment: 'env-test',
+      }),
+    );
+    const backend = await resolveActiveBackend(toolchain.backendRoot);
+
+    assert.ok(backend !== null);
 
     mkdirSync(importsDir, { recursive: true });
     mkdirSync(dirname(backend.uvExe), { recursive: true });
@@ -46,7 +57,7 @@ async function withBackend(fn) {
       requirements: REQUIREMENTS.join('\n'),
     });
 
-    await fn(toolchain, backend, importsDir);
+    await fn(backend, importsDir);
   });
 }
 
@@ -87,7 +98,7 @@ function byLabel(report, label) {
 }
 
 test('fails when a declared distribution is missing', async () => {
-  await withBackend(async (toolchain, _backend, importsDir) => {
+  await withBackend(async (backend, importsDir) => {
     const { run: version } = fakeRun();
     const run = (file, args) =>
       args[1]?.includes('importlib.metadata')
@@ -95,7 +106,7 @@ test('fails when a declared distribution is missing', async () => {
         : version(file, args);
 
     const report = await doctor(
-      toolchain,
+      backend,
       options(importsDir, run, {
         requirements: ['stable-ts[fw]>=2'],
       }),
@@ -109,13 +120,10 @@ test('fails when a declared distribution is missing', async () => {
 });
 
 test('fails the uv check when the binary is missing', async () => {
-  await withBackend(async (toolchain, backend, importsDir) => {
+  await withBackend(async (backend, importsDir) => {
     rmSync(backend.uvExe);
 
-    const report = await doctor(
-      toolchain,
-      options(importsDir, fakeRun().run),
-    );
+    const report = await doctor(backend, options(importsDir, fakeRun().run));
     const uv = byLabel(report, 'uv');
 
     assert.equal(report.ok, false);
@@ -125,10 +133,10 @@ test('fails the uv check when the binary is missing', async () => {
 });
 
 test('fails when the interpreter reports another version', async () => {
-  await withBackend(async (toolchain, _backend, importsDir) => {
+  await withBackend(async (backend, importsDir) => {
     const run = () => ({ status: 0, output: 'Python 3.11.9' });
 
-    const report = await doctor(toolchain, options(importsDir, run));
+    const report = await doctor(backend, options(importsDir, run));
     const python = byLabel(report, 'python');
 
     assert.equal(python.ok, false);
@@ -137,13 +145,10 @@ test('fails when the interpreter reports another version', async () => {
 });
 
 test('fails when the pth points somewhere else', async () => {
-  await withBackend(async (toolchain, backend, importsDir) => {
+  await withBackend(async (backend, importsDir) => {
     writeFileSync(join(backend.sitePackages, PTH_FILENAME), 'C:\\elsewhere\n');
 
-    const report = await doctor(
-      toolchain,
-      options(importsDir, fakeRun().run),
-    );
+    const report = await doctor(backend, options(importsDir, fakeRun().run));
 
     assert.equal(report.ok, false);
     assert.match(byLabel(report, 'pth').detail, /does not mention/);
@@ -151,7 +156,7 @@ test('fails when the pth points somewhere else', async () => {
 });
 
 test('catches a host entry that does not import', async () => {
-  await withBackend(async (toolchain, _backend, importsDir) => {
+  await withBackend(async (backend, importsDir) => {
     const { run: base } = fakeRun();
     const run = (file, args) =>
       args[2] === 'felyrics_host.__main__'
@@ -161,7 +166,7 @@ test('catches a host entry that does not import', async () => {
           }
         : base(file, args);
 
-    const report = await doctor(toolchain, options(importsDir, run));
+    const report = await doctor(backend, options(importsDir, run));
     const imported = byLabel(report, 'import');
 
     assert.equal(report.ok, false);
@@ -171,7 +176,7 @@ test('catches a host entry that does not import', async () => {
 });
 
 test('catches a plugin entry that is not callable', async () => {
-  await withBackend(async (toolchain, _backend, importsDir) => {
+  await withBackend(async (backend, importsDir) => {
     const { run: base } = fakeRun();
     const run = (file, args) =>
       args[2] === 'felyrics_media.serve:serve'
@@ -179,7 +184,7 @@ test('catches a plugin entry that is not callable', async () => {
         : base(file, args);
 
     const report = await doctor(
-      toolchain,
+      backend,
       options(importsDir, run, { plugins: [PLUGIN] }),
     );
 
@@ -191,7 +196,7 @@ test('catches a plugin entry that is not callable', async () => {
 });
 
 test('trusts the marker for the interpreter patch', async () => {
-  await withBackend(async (toolchain, backend, importsDir) => {
+  await withBackend(async (backend, importsDir) => {
     await writeReadyMarker(backend, {
       uv: UV_VERSION,
       python: '3.12.16',
@@ -213,13 +218,52 @@ test('trusts the marker for the interpreter patch', async () => {
     };
 
     const trusted = await doctor(
-      toolchain,
+      backend,
       options(importsDir, patched, { pythonVersion: '3.12.16' }),
     );
-    const fromMarker = await doctor(toolchain, options(importsDir, patched));
+    const fromMarker = await doctor(backend, options(importsDir, patched));
 
     assert.equal(trusted.ok, true);
     assert.equal(fromMarker.ok, true);
     assert.match(byLabel(fromMarker, 'python').detail, /3\.12\.16/);
+  });
+});
+
+test('reports lock and tool identity independently of uv and patch diagnostics', async () => {
+  await withBackend(async (backend, importsDir) => {
+    const environment = {
+      lockHash: 'a'.repeat(64),
+      pythonAbi: 'cp312',
+      pythonTool: 'python-3.12.16-20261124',
+      platform: 'win32-x64',
+    };
+
+    await writeReadyMarker(backend, {
+      uv: UV_VERSION,
+      python: PYTHON_VERSION,
+      imports: resolve(importsDir),
+      requirements: '',
+      ...environment,
+    });
+
+    const matching = await doctor(
+      backend,
+      options(importsDir, fakeRun().run, { environment }),
+    );
+    const changed = await doctor(
+      backend,
+      options(importsDir, fakeRun().run, {
+        environment: { ...environment, lockHash: 'b'.repeat(64) },
+      }),
+    );
+
+    assert.equal(byLabel(matching, 'lock').ok, true);
+    assert.equal(byLabel(matching, 'python ABI').ok, true);
+    assert.equal(byLabel(matching, 'python tool').ok, true);
+    assert.equal(byLabel(matching, 'platform').ok, true);
+    assert.equal(byLabel(changed, 'lock').ok, false);
+    assert.equal(byLabel(changed, 'marker').ok, false);
+    assert.equal(byLabel(changed, 'uv').ok, true);
+    assert.equal(byLabel(changed, 'python').ok, true);
   });
 });

@@ -31,7 +31,7 @@ import {
 } from '../backend/backend.js';
 import type { PluginPackage } from '../protocol/plugin-protocol.js';
 import { restartBuiltinHosts, shutdownHosts } from './boot.js';
-import { UserPluginController, readPluginRequirements } from './enable.js';
+import { UserPluginController, readPluginProject } from './enable.js';
 import { parsePluginCall, pluginIdFromRequest } from './ipc.js';
 import { installPickedPlugin } from './install-runtime.js';
 import { installPluginDirectory } from './install.js';
@@ -48,8 +48,10 @@ export interface PluginRuntimeOptions {
   /** The budget a plugin backend call gets when the caller passes none. */
   readonly backendTimeoutMs: number;
   /** The native picker a plugin may ask for, answered in the main process. */
-  readonly pickFile: (kind: 'audio' | 'video' | 'any') => Promise<string | null>;
-  /** The mirror config the last startup loaded, or null before one finished. */
+  readonly pickFile: (
+    kind: 'audio' | 'video' | 'any',
+  ) => Promise<string | null>;
+  /** The mirror configuration loaded by the completed startup. */
   readonly mirrors: () => ResolvedMirrorConfig | null;
 }
 
@@ -239,8 +241,7 @@ export function createPluginRuntime(
 
   function findUserPlugin(id: string): DiscoveredPlugin {
     const plugin = discoveredPlugins.find(
-      (candidate) =>
-        candidate.root === 'user' && candidate.manifest.id === id,
+      (candidate) => candidate.root === 'user' && candidate.manifest.id === id,
     );
 
     if (plugin === undefined) {
@@ -289,6 +290,11 @@ export function createPluginRuntime(
     id: string,
     manifest: PluginManifest,
   ): Promise<void> {
+    if (manifest.python === undefined) {
+      return;
+    }
+
+    const python = manifest.python;
     const hosts = pluginHosts;
     const mirrors = options.mirrors();
 
@@ -301,6 +307,7 @@ export function createPluginRuntime(
 
     const host = hostPaths();
     const backendDirectory = join(manifest.directory, 'backend');
+    const project = await readPluginProject(id, backendDirectory);
 
     await withTempDir(
       'plugin-env-',
@@ -309,10 +316,12 @@ export function createPluginRuntime(
           paths: resolvePaths(),
           envRoot: host.pluginEnvsRoot,
           id,
+          projectDir: project.projectDir,
           importPaths: [host.hostBackendRoot, backendDirectory],
-          requirements: readPluginRequirements(id, backendDirectory),
           tempDir,
-          mirrors,
+          packageSources: mirrors.packages,
+          module: python.module,
+          attribute: python.attribute,
         }),
       tempRoleRoot(host.tempDir, 'app'),
     );

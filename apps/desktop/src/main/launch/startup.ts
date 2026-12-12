@@ -1,17 +1,22 @@
+import { existsSync } from 'node:fs';
 import { mkdir, appendFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 
 import { BackendError } from '@felyrics/plugin-lifecycle';
 import { ManifestError } from '@felyrics/plugin-manifest';
 import {
-  backendPaths,
+  currentPythonAbi,
+  currentTarget,
+  currentTargetKey,
   doctor,
-  expectedMarker,
-  isReady,
-  provision,
+  readProjectLock,
   readReadyMarker,
+  resolveActiveBackend,
+  setupBaseEnvironment,
   ToolchainError,
-  withTempDir,
+  type ActiveBackendPaths,
+  type BaseSetupDependencies,
+  type BaseSetupStage,
   type ProvisionStep,
   type ReadyMarker,
   type ResolvedMirrorConfig,
@@ -21,11 +26,7 @@ import {
 import { planEnvironment } from './environment.js';
 
 export type StartupPhase =
-  | 'checking'
-  | 'installing'
-  | 'verifying'
-  | 'ready'
-  | 'failed';
+  'checking' | 'installing' | 'verifying' | 'ready' | 'failed';
 
 /** What the progress window renders; one event, one status. */
 export interface StartupStatus {
@@ -41,36 +42,8 @@ export interface StartupStatus {
   readonly configPath?: string;
 }
 
-const STEP_TITLES: Record<ProvisionStep, string> = {
-  uv: 'Downloading uv',
-  python: 'Installing Python',
-  venv: 'Creating the environment',
-  pth: 'Wiring import paths',
-  packages: 'Installing packages',
-  marker: 'Writing the ready marker',
-};
-
 /** Kept short: the window shows a tail, and the full log goes to disk. */
 const LOG_TAIL = 8;
-
-/** A download line is refreshed at most this often, so the window is not spammed. */
-const PROGRESS_INTERVAL_MS = 400;
-
-function progressTitle(
-  step: 'uv' | 'python',
-  received: number,
-  total: number | null,
-): string {
-  const base = step === 'uv' ? 'Downloading uv' : 'Downloading Python';
-  const size = `${(received / (1024 * 1024)).toFixed(1)} MB`;
-
-  if (total === null || total <= 0) {
-    return `${base}: ${size}`;
-  }
-
-  const percent = Math.floor((received / total) * 100);
-  return `${base}: ${size} / ${(total / (1024 * 1024)).toFixed(1)} MB (${percent}%)`;
-}
 
 export interface StartupOptions {
   readonly paths: ToolchainPaths;
@@ -91,11 +64,18 @@ export interface StartupOptions {
   readonly force?: boolean;
   /** Set when a timed-out attempt must stop before Retry starts another one. */
   readonly signal?: AbortSignal;
+  /** Defaults are production; tests replace the external install/build steps. */
+  readonly setupDeps?: StartupSetupDeps;
   readonly onStatus: (status: StartupStatus) => void;
 }
 
+export type StartupSetupDeps = BaseSetupDependencies;
+
 /** The line the window shows, and the line a failed install writes to disk. */
-export function describeFailure(error: unknown): { code: string; message: string } {
+export function describeFailure(error: unknown): {
+  code: string;
+  message: string;
+} {
   if (
     error instanceof ManifestError ||
     error instanceof BackendError ||
@@ -129,6 +109,45 @@ async function appendLog(
   );
 }
 
+function progressTitle(
+  step: 'uv' | 'python',
+  received: number,
+  total: number | null,
+): string {
+  const label = step === 'uv' ? 'Downloading uv' : 'Downloading Python';
+  const size = `${(received / (1024 * 1024)).toFixed(1)} MB`;
+
+  return total === null || total <= 0
+    ? `${label}: ${size}`
+    : `${label}: ${size} / ${(total / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function activeBaseIsReady(
+  backend: ActiveBackendPaths | null,
+  marker: ReadyMarker | null,
+  lockHash: string,
+  pythonAbi: string,
+  platform: string,
+  importPaths: readonly string[],
+): boolean {
+  if (backend === null || marker === null) {
+    return false;
+  }
+
+  const imports = [
+    ...new Set(importPaths.map((directory) => resolve(directory))),
+  ].sort();
+
+  return (
+    existsSync(backend.uvExe) &&
+    existsSync(backend.venvPython) &&
+    marker.lockHash === lockHash &&
+    marker.pythonAbi === pythonAbi &&
+    marker.platform === platform &&
+    marker.imports === imports.join('\n')
+  );
+}
+
 /**
  * Brings the backend to ready before the main window exists.
  *
@@ -152,29 +171,9 @@ export async function runStartup(
       log.shift();
     }
   };
-  let lastProgress = { step: 'uv' as 'uv' | 'python', title: '', at: 0 };
-  // The window shows live state; the log records the phases so a stuck install
-  // can be read after the fact.
+  // The window shows live state; the log records the phases.
   const note = (line: string): void => {
     void appendLog(options.userDataDir, [line]).catch(() => {});
-  };
-  const onProgress = (
-    step: 'uv' | 'python',
-    received: number,
-    total: number | null,
-  ): void => {
-    const now = Date.now();
-    const title = progressTitle(step, received, total);
-
-    if (
-      title === lastProgress.title ||
-      (step === lastProgress.step && now - lastProgress.at < PROGRESS_INTERVAL_MS)
-    ) {
-      return;
-    }
-
-    lastProgress = { step, title, at: now };
-    status({ phase: 'installing', title, step, log });
   };
 
   try {
@@ -186,60 +185,167 @@ export async function runStartup(
     });
     note('phase: checking');
 
-    const backend = backendPaths(options.paths.backendRoot);
-    // The marker is the only place the installed python version is written; a
-    // first run has none, so the engine check waits for the next startup.
-    const installed = await readReadyMarker(backend);
-    const environment = await planEnvironment(
+    const deps = options.setupDeps ?? {};
+    const resolveActive = deps.resolveActive ?? resolveActiveBackend;
+    const target = deps.target ?? currentTarget();
+    const targetKey = deps.targetKey ?? currentTargetKey();
+    const pythonAbi = deps.pythonAbi ?? currentPythonAbi();
+    const project = await readProjectLock(options.hostBackendRoot);
+    let backend = await resolveActive(options.paths.backendRoot, target);
+    let installed = backend === null ? null : await readReadyMarker(backend);
+    let environment = await planEnvironment(
       options.hostBackendRoot,
       options.builtinPluginsRoot,
       installed?.python,
     );
-    const marker = expectedMarker(
-      environment.importPaths,
-      environment.requirements,
-    );
-    const ready =
-      options.force === true ? false : await isReady(backend, marker);
+    const runDoctor = deps.doctor ?? doctor;
+    const doctorReport = async (
+      paths: ActiveBackendPaths,
+      marker: ReadyMarker | null,
+    ) => {
+      if (marker?.pythonTool === undefined) {
+        return null;
+      }
+
+      return runDoctor(paths, {
+        requirements: environment.requirements,
+        importPaths: environment.importPaths,
+        plugins: environment.plugins,
+        environment: {
+          lockHash: project.lockHash,
+          pythonAbi,
+          pythonTool: marker.pythonTool,
+          platform: targetKey,
+        },
+        pythonVersion: marker.python,
+      });
+    };
+    const requireDoctor = (
+      report: Awaited<ReturnType<typeof doctorReport>>,
+    ): void => {
+      if (report?.ok === true) {
+        return;
+      }
+
+      const failed = report?.checks.find((check) => !check.ok);
+
+      throw new BackendError(
+        'core/backend-failed',
+        failed === undefined
+          ? 'the environment did not verify'
+          : `${failed.label}: ${failed.detail}`,
+      );
+    };
+    let ready =
+      options.force !== true &&
+      activeBaseIsReady(
+        backend,
+        installed,
+        project.lockHash,
+        pythonAbi,
+        targetKey,
+        environment.importPaths,
+      );
+
+    if (ready && backend !== null) {
+      ready = (await doctorReport(backend, installed))?.ok === true;
+    }
+
+    const forceBuild = options.force === true || (backend !== null && !ready);
 
     if (!ready) {
-      await withTempDir(
-        'provision-',
-        async (tempDir) => {
-          await provision({
-            paths: options.paths,
-            tempDir,
-            requirements: environment.requirements,
-            importPaths: environment.importPaths,
-            mirrors: options.mirrors,
-            ...(options.fetchImpl === undefined ? {} : { fetchImpl: options.fetchImpl }),
-            ...(options.force === true ? { force: true } : {}),
-            ...(options.signal === undefined ? {} : { signal: options.signal }),
-            onStep: (step) => {
-              lastProgress = { step: 'uv', title: '', at: 0 };
-              note(`step: ${step}`);
-              status({
-                phase: 'installing',
-                title: STEP_TITLES[step],
-                step,
-                log,
-              });
-            },
-            onProgress,
-            onOutput: (chunk) => {
-              push(chunk.trimEnd());
+      const stageStatus = (stage: BaseSetupStage): void => {
+        const step: ProvisionStep =
+          stage === 'uv'
+            ? 'uv'
+            : stage === 'python'
+              ? 'python'
+              : stage === 'venv'
+                ? 'venv'
+                : stage === 'sync'
+                  ? 'packages'
+                  : stage === 'pth'
+                    ? 'pth'
+                    : 'marker';
+        const title =
+          stage === 'uv'
+            ? 'Installing uv'
+            : stage === 'python'
+              ? 'Installing Python'
+              : stage === 'venv'
+                ? 'Creating the environment'
+                : stage === 'sync'
+                  ? 'Installing frozen packages'
+                  : stage === 'pth'
+                    ? 'Wiring import paths'
+                    : stage === 'switch'
+                      ? 'Switching the active backend'
+                      : stage === 'reclaim'
+                        ? 'Reclaiming old versions'
+                        : 'Writing the ready marker';
 
-              if (chunk.includes('\n')) {
-                status({
-                  phase: 'installing',
-                  title: 'Installing the Python environment',
-                  log,
-                });
-              }
-            },
+        status({ phase: 'installing', title, step, log });
+      };
+
+      backend = await setupBaseEnvironment({
+        paths: options.paths,
+        projectDir: options.hostBackendRoot,
+        importPaths: environment.importPaths,
+        requirements: environment.requirements,
+        plugins: environment.plugins,
+        tempDir: options.tempDir,
+        mirrors: options.mirrors,
+        force: forceBuild,
+        dependencies: deps,
+        ...(options.fetchImpl === undefined
+          ? {}
+          : { fetchImpl: options.fetchImpl }),
+        ...(options.signal === undefined ? {} : { signal: options.signal }),
+        onStage: stageStatus,
+        onProgress: (step, received, total) =>
+          status({
+            phase: 'installing',
+            title: progressTitle(step, received, total),
+            step,
+            log,
+          }),
+        onOutput: (chunk) => {
+          push(chunk.trimEnd());
+          status({
+            phase: 'installing',
+            title: 'Installing frozen packages',
+            log,
           });
         },
-        options.tempDir,
+        onReclaimError: (error) => {
+          push(
+            `reclamation skipped: ${
+              error instanceof Error ? error.message : String(error)
+            }`,
+          );
+        },
+      });
+
+      installed = backend === null ? null : await readReadyMarker(backend);
+
+      if (backend === null || installed === null) {
+        throw new ToolchainError(
+          'backend/not-provisioned',
+          'the active backend environment is not ready',
+        );
+      }
+
+      environment = await planEnvironment(
+        options.hostBackendRoot,
+        options.builtinPluginsRoot,
+        installed.python,
+      );
+    }
+
+    if (backend === null) {
+      throw new ToolchainError(
+        'backend/not-provisioned',
+        `no active backend manifest at ${join(options.paths.backendRoot, 'active.json')}`,
       );
     }
 
@@ -256,24 +362,15 @@ export async function runStartup(
     // doctor trusts the marker for the version, not a number in the source.
     const current = await readReadyMarker(backend);
     options.signal?.throwIfAborted();
-    const report = await doctor(options.paths, {
-      requirements: environment.requirements,
-      importPaths: environment.importPaths,
-      plugins: environment.plugins,
-      ...(current === null ? {} : { pythonVersion: current.python }),
-    });
-    options.signal?.throwIfAborted();
-
-    if (!report.ok) {
-      const failed = report.checks.find((check) => !check.ok);
-
-      throw new BackendError(
-        'core/backend-failed',
-        failed === undefined
-          ? 'the environment did not verify'
-          : `${failed.label}: ${failed.detail}`,
+    if (current?.pythonTool === undefined) {
+      throw new ToolchainError(
+        'backend/not-provisioned',
+        'the active backend marker has no immutable Python tool identity',
       );
     }
+
+    requireDoctor(await doctorReport(backend, current));
+    options.signal?.throwIfAborted();
 
     status({ phase: 'ready', title: 'Ready', log });
     note('phase: ready');
@@ -281,7 +378,10 @@ export async function runStartup(
     const verified = await readReadyMarker(backend);
 
     if (verified === null) {
-      throw new BackendError('core/backend-failed', 'the ready marker disappeared');
+      throw new BackendError(
+        'core/backend-failed',
+        'the ready marker disappeared',
+      );
     }
 
     return verified;

@@ -36,7 +36,9 @@ export interface BackendService {
   removeUser?(id: string): Promise<void>;
 }
 
-export type BackendFactory = (plugins: BackendPlugins) => BackendService;
+export type BackendFactory = (
+  plugins: BackendPlugins,
+) => BackendService | Promise<BackendService>;
 
 let service: BackendService | null = null;
 
@@ -45,7 +47,7 @@ export async function configureBackends(
   create: BackendFactory,
 ): Promise<void> {
   await shutdownBackend();
-  service = create(plugins);
+  service = await create(plugins);
 }
 
 function requireService(): BackendService {

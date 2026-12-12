@@ -1,6 +1,7 @@
 import { existsSync, statSync } from 'node:fs';
-import { rm } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { randomUUID } from 'node:crypto';
+import { mkdir, mkdtemp, rename, rm } from 'node:fs/promises';
+import { dirname, join, resolve } from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 
 import { execa } from 'execa';
@@ -13,12 +14,15 @@ import {
   type ToolchainPaths,
 } from '../layout/paths.js';
 import { DEFAULT_MIRRORS } from '../mirrors.js';
+import { stagingSibling } from '../process/staging.js';
 import { extractZip } from '../process/zip.js';
 import { download } from './download.js';
+import { isVersionId } from './environment.js';
 import {
   MIN_DOWNLOAD_BYTES,
   PYTHON_BUILD,
   UV_VERSION,
+  currentTarget,
   type PlatformTarget,
 } from './target.js';
 
@@ -47,9 +51,33 @@ export type RunUv = (
 export interface UvContext {
   readonly paths: ToolchainPaths;
   readonly tempDir: string;
+  /** The selected immutable uv executable, when one is already resolved. */
+  readonly uvExe?: string;
+  /** Explicit environment for immutable-candidate commands. */
+  readonly commandEnv?: NodeJS.ProcessEnv;
   readonly run?: RunUv;
   readonly onOutput?: (chunk: string, stream: 'stdout' | 'stderr') => void;
   readonly signal?: AbortSignal;
+}
+
+export interface FrozenSyncOptions {
+  readonly uvExe: string;
+  readonly projectDir: string;
+  readonly targetPython: string;
+  readonly venvDir: string;
+  readonly tempDir: string;
+  readonly env?: NodeJS.ProcessEnv;
+  readonly run?: RunUv;
+  readonly onOutput?: (chunk: string, stream: 'stdout' | 'stderr') => void;
+  readonly signal?: AbortSignal;
+  /** Ordered package indexes; omitted means the built-in default only. */
+  readonly indexes?: readonly string[];
+}
+
+export type RunFrozenSync = (options: FrozenSyncOptions) => Promise<void>;
+
+function contextUvExe(ctx: UvContext): string {
+  return ctx.uvExe ?? backendPaths(ctx.paths.backendRoot).uvExe;
 }
 
 /**
@@ -115,6 +143,112 @@ export async function runUv(
   };
 }
 
+/**
+ * Runs the verified frozen project command against an already-created venv.
+ * `VIRTUAL_ENV` is explicit because `--active` targets the environment named by
+ * that variable, not the caller's current project.
+ */
+export async function syncFrozenProject(
+  options: FrozenSyncOptions,
+): Promise<void> {
+  const run = options.run ?? runUv;
+  const indexes =
+    options.indexes === undefined ? DEFAULT_MIRRORS.packages : options.indexes;
+  const baseEnv = {
+    ...(options.env ?? process.env),
+    VIRTUAL_ENV: options.venvDir,
+    TEMP: options.tempDir,
+    TMP: options.tempDir,
+    TMPDIR: options.tempDir,
+  };
+  let last: ToolchainError | undefined;
+
+  if (indexes.length === 0) {
+    throw new ToolchainError(
+      'uv/packages-failed',
+      'no package index is configured',
+      { command: 'uv pip install' },
+    );
+  }
+
+  await mkdir(options.tempDir, { recursive: true });
+  const temporary = await mkdtemp(
+    join(options.tempDir, `felyrics-uv-${randomUUID().slice(0, 8)}-`),
+  );
+  const requirements = join(temporary, 'requirements.txt');
+
+  try {
+    const exported = await run(
+      options.uvExe,
+      [
+        'export',
+        '--frozen',
+        '--no-header',
+        '--format',
+        'requirements.txt',
+        '--no-emit-project',
+        '--project',
+        options.projectDir,
+        '-o',
+        requirements,
+      ],
+      {
+        env: baseEnv,
+        ...(options.onOutput ? { onOutput: options.onOutput } : {}),
+        ...(options.signal ? { signal: options.signal } : {}),
+      },
+    );
+
+    if (exported.status !== 0) {
+      throw failure('uv/packages-failed', 'export --frozen', exported);
+    }
+
+    for (const index of indexes) {
+      const result = await run(
+        options.uvExe,
+        [
+          'pip',
+          'install',
+          '--python',
+          options.targetPython,
+          '--require-hashes',
+          '--no-deps',
+          '--index-url',
+          index,
+          '-r',
+          requirements,
+        ],
+        {
+          env: { ...baseEnv, UV_DEFAULT_INDEX: index },
+          ...(options.onOutput ? { onOutput: options.onOutput } : {}),
+          ...(options.signal ? { signal: options.signal } : {}),
+        },
+      );
+
+      if (result.status === 0) {
+        return;
+      }
+
+      last = failure('uv/packages-failed', 'pip install', result);
+
+      if (options.signal?.aborted === true) {
+        break;
+      }
+    }
+
+    throw (
+      last ??
+      failure('uv/packages-failed', 'pip install', {
+        status: null,
+        stdout: '',
+        stderr: 'no package index is configured',
+      })
+    );
+  } finally {
+    await rm(temporary, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
 type UvFailureCode =
   'uv/install-failed' | 'uv/venv-failed' | 'uv/packages-failed';
 
@@ -149,7 +283,7 @@ function runOptions(
   packageIndex: string = DEFAULT_MIRRORS.packages[0]!,
 ): UvRunOptions {
   return {
-    env: uvEnv(ctx, installMirror, packageIndex),
+    env: ctx.commandEnv ?? uvEnv(ctx, installMirror, packageIndex),
     ...(ctx.onOutput ? { onOutput: ctx.onOutput } : {}),
     ...(ctx.signal ? { signal: ctx.signal } : {}),
   };
@@ -203,6 +337,23 @@ export interface DownloadUvOptions {
   readonly sources?: readonly string[];
 }
 
+export interface InstallUvToolOptions extends DownloadUvOptions {
+  readonly paths: ToolchainPaths;
+  readonly target?: PlatformTarget;
+  readonly signal?: AbortSignal;
+  /** Reads the unpacked binary's version; a seam for tests. */
+  readonly readVersion?: (uvExe: string) => Promise<string>;
+  /** Replaces the final directory rename; a seam for tests. */
+  readonly commitDirectory?: (staging: string, target: string) => Promise<void>;
+}
+
+export interface InstalledUvTool {
+  readonly id: string;
+  readonly root: string;
+  readonly uvExe: string;
+  readonly version: string;
+}
+
 /**
  * Tries one URL per source until one download completes.
  *
@@ -240,6 +391,63 @@ async function fetchFirst(
   throw new ToolchainError('download/failed', 'no uv source is configured', {});
 }
 
+interface UvArchive {
+  readonly archive: string;
+  readonly refetch: () => Promise<void>;
+}
+
+async function ensureUvArchive(
+  cacheDir: string,
+  target: PlatformTarget,
+  options: DownloadUvOptions & { readonly signal?: AbortSignal },
+): Promise<UvArchive> {
+  const archive = uvArchivePath(cacheDir, target);
+  const templates = options.sources ?? DEFAULT_MIRRORS.uv;
+  const urls = templates.map((source) =>
+    source.replaceAll('{asset}', target.uvFilename),
+  );
+  const refetch = () =>
+    fetchFirst(urls, (url) =>
+      download({
+        url,
+        dest: archive,
+        minBytes: MIN_DOWNLOAD_BYTES,
+        ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
+        ...(options.onProgress ? { onProgress: options.onProgress } : {}),
+        ...(options.signal ? { signal: options.signal } : {}),
+      }),
+    );
+
+  if (!hasCachedArchive(archive)) {
+    await refetch();
+  }
+
+  return { archive, refetch };
+}
+
+async function extractUv(
+  archive: string,
+  destination: string,
+  refetch: () => Promise<void>,
+): Promise<void> {
+  try {
+    await extractZip(archive, destination);
+  } catch (error) {
+    // The cache is disposable input, so a damaged archive must heal itself
+    // instead of failing every later run.
+    if (
+      !(error instanceof ToolchainError) ||
+      error.code !== 'archive/unusable'
+    ) {
+      throw error;
+    }
+
+    await rm(archive, { force: true });
+    await refetch();
+    await extractZip(archive, destination);
+  }
+}
+
 /**
  * Downloads and unpacks the uv binary. Both steps are skipped when their result
  * is already there: re-extracting a running uv.exe fails on Windows.
@@ -258,47 +466,17 @@ export async function downloadUv(
   }
 
   const backend = backendPaths(ctx.paths.backendRoot);
-  const archive = uvArchivePath(ctx.paths.cacheDir, target);
-  const templates = options.sources ?? DEFAULT_MIRRORS.uv;
-  const urls = templates.map((source) =>
-    source.replaceAll('{asset}', target.uvFilename),
+  const { archive, refetch } = await ensureUvArchive(
+    ctx.paths.cacheDir,
+    target,
+    {
+      ...options,
+      ...(ctx.signal ? { signal: ctx.signal } : {}),
+    },
   );
 
-  const fetchArchive = () =>
-    fetchFirst(urls, (url) =>
-      download({
-        url,
-        dest: archive,
-        minBytes: MIN_DOWNLOAD_BYTES,
-        ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
-        ...(options.onProgress ? { onProgress: options.onProgress } : {}),
-        ...(ctx.signal ? { signal: ctx.signal } : {}),
-      }),
-    );
-
-  if (!hasCachedArchive(archive)) {
-    await fetchArchive();
-  }
-
   if (!existsSync(backend.uvExe)) {
-    try {
-      await extractZip(archive, dirname(backend.uvExe));
-    } catch (error) {
-      // The cache is disposable input, so a damaged archive must heal itself
-      // instead of failing every later run. Size is the only cheap test we have
-      // (`hasCachedArchive`), and it cannot tell a truncated download from a
-      // good one -- the unpack is the first place that can.
-      if (
-        !(error instanceof ToolchainError) ||
-        error.code !== 'archive/unusable'
-      ) {
-        throw error;
-      }
-
-      await rm(archive, { force: true });
-      await fetchArchive();
-      await extractZip(archive, dirname(backend.uvExe));
-    }
+    await extractUv(archive, dirname(backend.uvExe), refetch);
   }
 
   if (!existsSync(backend.uvExe)) {
@@ -310,6 +488,122 @@ export async function downloadUv(
   }
 
   return backend.uvExe;
+}
+
+async function defaultUvToolVersion(uvExe: string): Promise<string> {
+  const result = await execa(uvExe, ['--version'], { reject: false });
+  const output = `${result.stdout ?? ''}\n${result.stderr ?? ''}`;
+  const version = /^uv\s+(\S+)/m.exec(output)?.[1];
+
+  if (result.exitCode !== 0 || version === undefined) {
+    throw new ToolchainError(
+      'uv/install-failed',
+      'the unpacked uv executable did not report its version',
+      { command: uvExe, reason: output.trim().slice(0, 200) },
+    );
+  }
+
+  return version;
+}
+
+/**
+ * Downloads and validates a uv binary, then publishes it under
+ * `tools/uv/<uv-id>`. The archive remains in the shared cache.
+ */
+export async function installUvTool(
+  options: InstallUvToolOptions,
+): Promise<InstalledUvTool> {
+  const target = options.target ?? currentTarget();
+
+  if (target.archive !== 'zip') {
+    throw new ToolchainError(
+      'target/unsupported',
+      `cannot unpack ${target.uvFilename}: only zip archives are supported`,
+      { target: target.uvFilename },
+    );
+  }
+
+  const toolsRoot = join(resolve(options.paths.backendRoot), 'tools', 'uv');
+  const readVersion = options.readVersion ?? defaultUvToolVersion;
+
+  await mkdir(toolsRoot, { recursive: true });
+  const pinnedId = `uv-${UV_VERSION}`;
+  const pinnedRoot = join(toolsRoot, pinnedId);
+
+  if (existsSync(pinnedRoot)) {
+    const uvExe = join(pinnedRoot, target.uvExeName);
+
+    try {
+      const version = await readVersion(uvExe);
+
+      if (version === UV_VERSION) {
+        return {
+          id: pinnedId,
+          root: pinnedRoot,
+          uvExe,
+          version,
+        };
+      }
+    } catch {
+      // Do not reuse an invalid pinned directory; the immutable commit below
+      // will either validate it or report the conflict.
+    }
+  }
+
+  const { archive, refetch } = await ensureUvArchive(
+    options.paths.cacheDir,
+    target,
+    options,
+  );
+  const staging = stagingSibling(join(toolsRoot, 'uv-pending'));
+
+  try {
+    await extractUv(archive, staging, refetch);
+    const stagedExe = join(staging, target.uvExeName);
+
+    if (!existsSync(stagedExe)) {
+      throw new ToolchainError(
+        'uv/missing-binary',
+        `the uv archive ${archive} does not contain ${target.uvExeName}`,
+        { archive, entry: target.uvExeName },
+      );
+    }
+
+    const version = await readVersion(stagedExe);
+    const id = `uv-${version}`;
+
+    if (!isVersionId(id)) {
+      throw new ToolchainError(
+        'uv/install-failed',
+        `the unpacked uv version cannot form a safe tool id: ${version}`,
+        { reason: version },
+      );
+    }
+
+    const root = join(toolsRoot, id);
+    const uvExe = join(root, target.uvExeName);
+
+    if (existsSync(root)) {
+      await rm(staging, { recursive: true, force: true });
+      const existing = await readVersion(uvExe);
+
+      if (existing !== version) {
+        throw new ToolchainError(
+          'uv/install-failed',
+          `the immutable uv directory ${id} reports ${existing}`,
+          { reason: `expected ${version}, got ${existing}` },
+        );
+      }
+
+      return { id, root, uvExe, version };
+    }
+
+    await (options.commitDirectory ?? rename)(staging, root);
+    return { id, root, uvExe, version };
+  } catch (error) {
+    await rm(staging, { recursive: true, force: true }).catch(() => {});
+    throw error;
+  }
 }
 
 /**
@@ -324,11 +618,10 @@ export async function createVenv(
   pythonExecutable: string,
   venvDir: string = backendPaths(ctx.paths.backendRoot).venvDir,
 ): Promise<void> {
-  const backend = backendPaths(ctx.paths.backendRoot);
   const run = ctx.run ?? runUv;
   const args = ['venv', venvDir, '--python', pythonExecutable, '--clear'];
 
-  const result = await run(backend.uvExe, args, runOptions(ctx));
+  const result = await run(contextUvExe(ctx), args, runOptions(ctx));
 
   if (result.status !== 0) {
     throw failure('uv/venv-failed', 'venv', result);
@@ -374,7 +667,7 @@ export async function installPackages(
 
   for (const index of indexes) {
     const result = await run(
-      backend.uvExe,
+      contextUvExe(ctx),
       args,
       runOptions(ctx, undefined, index),
     );

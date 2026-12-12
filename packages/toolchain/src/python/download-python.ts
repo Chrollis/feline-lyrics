@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { readFile, mkdir, rename, rm, stat } from 'node:fs/promises';
-import { basename, dirname, join } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 
 import { execa } from 'execa';
@@ -9,7 +9,9 @@ import { x } from 'tar';
 
 import { ToolchainError } from '../errors.js';
 import type { ResolvedMirrorConfig } from '../mirrors.js';
+import { stagingSibling } from '../process/staging.js';
 import { download } from './download.js';
+import { isVersionId } from './environment.js';
 import {
   PYTHON_SHORT_VERSION,
   SUPPORTED_TARGETS,
@@ -77,6 +79,20 @@ export interface InstalledPython {
   readonly pythonPath: string;
 }
 
+export interface InstallPythonToolOptions extends Omit<
+  EnsurePythonOptions,
+  'destination'
+> {
+  readonly backendRoot: string;
+  /** Replaces the final directory rename; a seam for tests. */
+  readonly commitDirectory?: (staging: string, target: string) => Promise<void>;
+}
+
+export interface InstalledPythonTool extends InstalledPython {
+  readonly id: string;
+  readonly root: string;
+}
+
 export interface ReleasePageAsset {
   readonly name: string;
   readonly sha256?: string;
@@ -93,7 +109,10 @@ function publicUrl(url: string): string {
 }
 
 function isBrowserChallenge(error: unknown): error is ToolchainError {
-  return error instanceof ToolchainError && error.code === 'download/browser-required';
+  return (
+    error instanceof ToolchainError &&
+    error.code === 'download/browser-required'
+  );
 }
 
 function decodeHtml(value: string): string {
@@ -296,8 +315,10 @@ function defaultTargetKey(): TargetKey {
 }
 
 /** Where the official listing and assets live; `{url}` templates reuse them. */
-const OFFICIAL_LISTING = 'https://github.com/astral-sh/python-build-standalone/releases/expanded_assets';
-const OFFICIAL_DOWNLOAD = 'https://github.com/astral-sh/python-build-standalone/releases/download';
+const OFFICIAL_LISTING =
+  'https://github.com/astral-sh/python-build-standalone/releases/expanded_assets';
+const OFFICIAL_DOWNLOAD =
+  'https://github.com/astral-sh/python-build-standalone/releases/download';
 
 /**
  * Where to read the tag list from a source. GitHub's download URL has a
@@ -305,7 +326,11 @@ const OFFICIAL_DOWNLOAD = 'https://github.com/astral-sh/python-build-standalone/
  * same prefix and lists tags as directories; a `{url}` proxy does not list
  * files at all, so the official page is read and only the download is proxied.
  */
-function listingUrl(template: string, tag: string, listingBase = OFFICIAL_LISTING): string {
+function listingUrl(
+  template: string,
+  tag: string,
+  listingBase = OFFICIAL_LISTING,
+): string {
   if (template.includes('{url}')) {
     return `${listingBase}/${tag}`;
   }
@@ -487,9 +512,7 @@ export async function resolvePythonRelease(
             '{url}',
             `${options.downloadBase ?? OFFICIAL_DOWNLOAD}/${tag}/${selected.name}`,
           )
-        : template
-            .replace('{tag}', tag)
-            .replace('{asset}', selected.name),
+        : template.replace('{tag}', tag).replace('{asset}', selected.name),
       ...(digest === undefined ? {} : { sha256: digest }),
     };
   }
@@ -535,97 +558,15 @@ async function reusableArchive(
   return (await hashFile(path)) === sha256;
 }
 
-/**
- * Unpacks the archive with node-tar, which understands gzip, ustar prefixes,
- * GNU long names and pax headers without asking the machine for a `tar`.
- * The archive is a published release, so this does not re-police entries; it
- * only refuses a failed unpack.
- *
- * The archive always holds one top-level `python/` directory, but the
- * destination also holds `uv/`; wiping the destination root would delete the
- * binary that the next step is about to run. Only `python/` is replaced, and
- * it is unpacked elsewhere first so a failed unpack leaves the old tree alone.
- */
-async function unpack(archive: string, destination: string): Promise<void> {
-  const staging = `${destination}.unpack`;
+type PythonArchiveOptions = Pick<
+  EnsurePythonOptions,
+  'cacheDir' | 'fetchImpl' | 'signal' | 'onProgress'
+>;
 
-  await rm(staging, { recursive: true, force: true });
-  await mkdir(staging, { recursive: true });
-
-  try {
-    await x({ file: archive, cwd: staging, strict: true });
-  } catch (error) {
-    throw new ToolchainError(
-      'archive/unusable',
-      'tar could not unpack the python archive',
-      {
-        archive: basename(archive),
-        reason: String(error).slice(0, 200),
-      },
-      { cause: error },
-    );
-  }
-
-  const unpacked = join(staging, 'python');
-
-  if (!existsSync(unpacked)) {
-    throw new ToolchainError(
-      'archive/unusable',
-      'the python archive does not contain a python/ directory',
-      { archive: basename(archive) },
-    );
-  }
-
-  await mkdir(destination, { recursive: true });
-  await rm(join(destination, 'python'), { recursive: true, force: true });
-
-  try {
-    await rename(unpacked, join(destination, 'python'));
-  } catch (error) {
-    const { readdir } = await import('node:fs/promises');
-    throw new ToolchainError(
-      'archive/unusable',
-      `cannot move the unpacked python into place (${(await readdir(staging)).join(', ')}; ${String(error).slice(0, 160)})`,
-      { archive: basename(archive), reason: String(error).slice(0, 200) },
-      { cause: error },
-    );
-  }
-
-  await rm(staging, { recursive: true, force: true });
-}
-
-function pythonPath(destination: string, key: TargetKey): string {
-  return key.startsWith('win32')
-    ? join(destination, 'python', 'python.exe')
-    : join(destination, 'python', 'bin', 'python3');
-}
-
-async function defaultVerify(pythonPathValue: string, version: string): Promise<void> {
-  const result = await execa(pythonPathValue, ['-VV'], { reject: false });
-  const output = `${result.stdout ?? ''}\n${result.stderr ?? ''}`;
-  const found = /Python (\d+\.\d+\.\d+)/.exec(output)?.[1];
-
-  if (result.exitCode !== 0 || found !== version) {
-    throw new ToolchainError(
-      'python/version-mismatch',
-      `the unpacked python reported ${found ?? 'nothing'}, expected ${version}`,
-      { command: pythonPathValue, reason: output.trim().slice(0, 200) },
-    );
-  }
-}
-
-/**
- * Resolves, downloads, verifies, unpacks and checks a CPython build.
- *
- * The archive is cached by tag, so a retry after a failed unpack does not pay
- * for the 22 MB again. A missing checksum degrades to "the archive has a
- * plausible size", because a mirror that lists files rarely lists digests.
- */
-export async function ensurePython(
-  options: EnsurePythonOptions,
-): Promise<InstalledPython> {
-  const key = options.targetKey ?? defaultTargetKey();
-  const release = await resolvePythonRelease(options);
+async function ensurePythonArchive(
+  options: PythonArchiveOptions,
+  release: PythonRelease,
+): Promise<string> {
   const archive = join(
     options.cacheDir,
     'downloads',
@@ -667,6 +608,112 @@ export async function ensurePython(
     }
   }
 
+  return archive;
+}
+
+async function extractPythonTree(
+  archive: string,
+  staging: string,
+): Promise<void> {
+  await mkdir(staging, { recursive: true });
+
+  try {
+    await x({ file: archive, cwd: staging, strict: true });
+  } catch (error) {
+    throw new ToolchainError(
+      'archive/unusable',
+      'tar could not unpack the python archive',
+      {
+        archive: basename(archive),
+        reason: String(error).slice(0, 200),
+      },
+      { cause: error },
+    );
+  }
+}
+
+/**
+ * Unpacks the archive with node-tar, which understands gzip, ustar prefixes,
+ * GNU long names and pax headers without asking the machine for a `tar`.
+ * The archive is a published release, so this does not re-police entries; it
+ * only refuses a failed unpack.
+ *
+ * The archive always holds one top-level `python/` directory, but the
+ * destination also holds `uv/`; wiping the destination root would delete the
+ * binary that the next step is about to run. Only `python/` is replaced, and
+ * it is unpacked elsewhere first so a failed unpack leaves the old tree alone.
+ */
+async function unpack(archive: string, destination: string): Promise<void> {
+  const staging = `${destination}.unpack`;
+
+  await rm(staging, { recursive: true, force: true });
+  await extractPythonTree(archive, staging);
+
+  const unpacked = join(staging, 'python');
+
+  if (!existsSync(unpacked)) {
+    throw new ToolchainError(
+      'archive/unusable',
+      'the python archive does not contain a python/ directory',
+      { archive: basename(archive) },
+    );
+  }
+
+  await mkdir(destination, { recursive: true });
+  await rm(join(destination, 'python'), { recursive: true, force: true });
+
+  try {
+    await rename(unpacked, join(destination, 'python'));
+  } catch (error) {
+    const { readdir } = await import('node:fs/promises');
+    throw new ToolchainError(
+      'archive/unusable',
+      `cannot move the unpacked python into place (${(await readdir(staging)).join(', ')}; ${String(error).slice(0, 160)})`,
+      { archive: basename(archive), reason: String(error).slice(0, 200) },
+      { cause: error },
+    );
+  }
+
+  await rm(staging, { recursive: true, force: true });
+}
+
+function pythonPath(destination: string, key: TargetKey): string {
+  return key.startsWith('win32')
+    ? join(destination, 'python', 'python.exe')
+    : join(destination, 'python', 'bin', 'python3');
+}
+
+async function defaultVerify(
+  pythonPathValue: string,
+  version: string,
+): Promise<void> {
+  const result = await execa(pythonPathValue, ['-VV'], { reject: false });
+  const output = `${result.stdout ?? ''}\n${result.stderr ?? ''}`;
+  const found = /Python (\d+\.\d+\.\d+)/.exec(output)?.[1];
+
+  if (result.exitCode !== 0 || found !== version) {
+    throw new ToolchainError(
+      'python/version-mismatch',
+      `the unpacked python reported ${found ?? 'nothing'}, expected ${version}`,
+      { command: pythonPathValue, reason: output.trim().slice(0, 200) },
+    );
+  }
+}
+
+/**
+ * Resolves, downloads, verifies, unpacks and checks a CPython build.
+ *
+ * The archive is cached by tag, so a retry after a failed unpack does not pay
+ * for the 22 MB again. A missing checksum degrades to "the archive has a
+ * plausible size", because a mirror that lists files rarely lists digests.
+ */
+export async function ensurePython(
+  options: EnsurePythonOptions,
+): Promise<InstalledPython> {
+  const key = options.targetKey ?? defaultTargetKey();
+  const release = await resolvePythonRelease(options);
+  const archive = await ensurePythonArchive(options, release);
+
   await unpack(archive, options.destination);
 
   const python = pythonPath(options.destination, key);
@@ -674,4 +721,67 @@ export async function ensurePython(
   await verify(python, release.version);
 
   return { release, pythonPath: python };
+}
+
+/**
+ * Installs a resolved CPython release into an immutable tool directory. The
+ * archive keeps its top-level `python/`, and only a validated staging tree is
+ * renamed into the final id.
+ */
+export async function installPythonTool(
+  options: InstallPythonToolOptions,
+): Promise<InstalledPythonTool> {
+  const key = options.targetKey ?? defaultTargetKey();
+  const release = await resolvePythonRelease(options);
+  const id = `python-${release.version}-${release.tag}`;
+
+  if (!isVersionId(id)) {
+    throw new ToolchainError(
+      'python/version-mismatch',
+      `the resolved python release cannot form a safe tool id: ${id}`,
+      { reason: `${release.version}/${release.tag}` },
+    );
+  }
+
+  const toolsRoot = join(resolve(options.backendRoot), 'tools', 'python');
+  const root = join(toolsRoot, id);
+  const verify = options.verify ?? defaultVerify;
+
+  if (existsSync(root)) {
+    const pythonPathValue = pythonPath(root, key);
+    await verify(pythonPathValue, release.version);
+    return { id, root, release, pythonPath: pythonPathValue };
+  }
+
+  const archive = await ensurePythonArchive(options, release);
+  await mkdir(toolsRoot, { recursive: true });
+  const staging = stagingSibling(join(toolsRoot, 'python-pending'));
+
+  try {
+    await extractPythonTree(archive, staging);
+
+    if (!existsSync(join(staging, 'python'))) {
+      throw new ToolchainError(
+        'archive/unusable',
+        'the python archive does not contain a python/ directory',
+        { archive: basename(archive) },
+      );
+    }
+
+    const stagedPython = pythonPath(staging, key);
+    await verify(stagedPython, release.version);
+
+    if (existsSync(root)) {
+      await rm(staging, { recursive: true, force: true });
+      const pythonPathValue = pythonPath(root, key);
+      await verify(pythonPathValue, release.version);
+      return { id, root, release, pythonPath: pythonPathValue };
+    }
+
+    await (options.commitDirectory ?? rename)(staging, root);
+    return { id, root, release, pythonPath: pythonPath(root, key) };
+  } catch (error) {
+    await rm(staging, { recursive: true, force: true }).catch(() => {});
+    throw error;
+  }
 }

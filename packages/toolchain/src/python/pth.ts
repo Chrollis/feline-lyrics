@@ -20,7 +20,7 @@ export const PTH_FILENAME = 'felyrics.pth';
  * created it.
  */
 export async function writePth(
-  backend: BackendPaths,
+  backend: Pick<BackendPaths, 'sitePackages'>,
   importPaths: readonly string[],
 ): Promise<string> {
   const file = join(backend.sitePackages, PTH_FILENAME);

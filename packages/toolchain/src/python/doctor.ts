@@ -2,10 +2,9 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
-import type { ToolchainPaths } from '../layout/paths.js';
-import { backendPaths, type BackendPaths } from '../layout/paths.js';
+import type { ActiveBackendPaths } from './active.js';
 import { PTH_FILENAME } from './pth.js';
-import { isReady, readReadyMarker } from './ready.js';
+import { isReady, readReadyMarker, type ReadyMarker } from './ready.js';
 import { requirementName, requirementsFingerprint } from './requirements.js';
 import { PYTHON_SHORT_VERSION, UV_VERSION } from './target.js';
 
@@ -50,12 +49,22 @@ export interface DoctorOptions {
   readonly importPaths: readonly string[];
   /** The plugins whose backends share this environment. */
   readonly plugins: readonly PluginDoctorSpec[];
+  /** Lock-derived identity expected in the readiness marker. */
+  readonly environment?: DoctorEnvironmentIdentity;
   /**
    * The interpreter version the marker recorded. The pinned 3.12 is only the
    * fallback for a first run; an install that followed a newer 3.12 patch must
    * not be reported as wrong by a constant.
    */
   readonly pythonVersion?: string;
+}
+
+export interface DoctorEnvironmentIdentity {
+  readonly lockHash: string;
+  readonly pythonAbi: string;
+  readonly pythonTool: string;
+  readonly baseEnvironment?: string;
+  readonly platform: string;
 }
 
 const HOST_ENTRY = 'felyrics_host.__main__';
@@ -157,7 +166,7 @@ function checkSeries(
  * guessed import names would report a healthy environment as broken.
  */
 function checkDependencies(
-  backend: BackendPaths,
+  backend: Pick<ActiveBackendPaths, 'venvPython'>,
   requirements: readonly string[],
   run: RunBinary,
 ): DoctorCheck {
@@ -210,7 +219,11 @@ function checkDependencies(
     };
   }
 
-  return { label: 'dependencies', ok: true, detail: `installed: ${names.join(', ')}` };
+  return {
+    label: 'dependencies',
+    ok: true,
+    detail: `installed: ${names.join(', ')}`,
+  };
 }
 
 /**
@@ -221,7 +234,7 @@ function checkDependencies(
  */
 function checkImport(
   label: string,
-  backend: BackendPaths,
+  backend: Pick<ActiveBackendPaths, 'venvPython'>,
   target: string,
   run: RunBinary,
 ): DoctorCheck {
@@ -261,6 +274,24 @@ function checkImport(
   return { label, ok: true, detail: target };
 }
 
+function identityCheck(
+  label: string,
+  marker: ReadyMarker | null,
+  expected: string,
+  actual: string | undefined,
+): DoctorCheck {
+  return {
+    label,
+    ok: marker !== null && actual === expected,
+    detail:
+      marker === null
+        ? 'missing'
+        : actual === expected
+          ? expected
+          : `expected ${expected}, got ${actual ?? 'nothing'}`,
+  };
+}
+
 /**
  * Answers "can this backend be used right now", not "should it be rebuilt".
  * The marker alone cannot: it is a file, so it can be copied, rolled back or
@@ -268,10 +299,9 @@ function checkImport(
  * only check that notices a directory that survived but no longer works.
  */
 export async function doctor(
-  toolchain: ToolchainPaths,
+  backend: ActiveBackendPaths,
   options: DoctorOptions,
 ): Promise<DoctorReport> {
-  const backend = backendPaths(toolchain.backendRoot);
   const imports = options.importPaths.map((directory) => resolve(directory));
   const run = options.run ?? runBinary;
   const checks: DoctorCheck[] = [];
@@ -283,18 +313,57 @@ export async function doctor(
   // Same reasoning as python: the uv source follows `latest`, so the marker's
   // record beats the constant when one exists.
   const uvVersion = marker?.uv ?? UV_VERSION;
+  const identity = options.environment;
 
   checks.push(checkVersion('uv', backend.uvExe, ['--version'], uvVersion, run));
 
   if (pythonVersion === undefined) {
-    checks.push(checkSeries('python', backend.venvPython, PYTHON_SHORT_VERSION, run));
+    checks.push(
+      checkSeries('python', backend.venvPython, PYTHON_SHORT_VERSION, run),
+    );
   } else {
     checks.push(
-      checkVersion('python', backend.venvPython, ['--version'], pythonVersion, run),
+      checkVersion(
+        'python',
+        backend.venvPython,
+        ['--version'],
+        pythonVersion,
+        run,
+      ),
     );
   }
 
   checks.push(checkDependencies(backend, requirements, run));
+
+  if (identity !== undefined) {
+    checks.push(
+      identityCheck('lock', marker, identity.lockHash, marker?.lockHash),
+      identityCheck(
+        'python ABI',
+        marker,
+        identity.pythonAbi,
+        marker?.pythonAbi,
+      ),
+      identityCheck(
+        'python tool',
+        marker,
+        identity.pythonTool,
+        marker?.pythonTool,
+      ),
+      identityCheck('platform', marker, identity.platform, marker?.platform),
+    );
+
+    if (identity.baseEnvironment !== undefined) {
+      checks.push(
+        identityCheck(
+          'base environment',
+          marker,
+          identity.baseEnvironment,
+          marker?.baseEnvironment,
+        ),
+      );
+    }
+  }
 
   const pth = join(backend.sitePackages, PTH_FILENAME);
 
@@ -332,7 +401,19 @@ export async function doctor(
     uv: uvVersion,
     python: pythonVersion ?? '',
     imports: imports.join('\n'),
-    requirements: requirementsFingerprint(requirements),
+    requirements:
+      identity === undefined ? requirementsFingerprint(requirements) : '',
+    ...(identity === undefined
+      ? {}
+      : {
+          lockHash: identity.lockHash,
+          pythonAbi: identity.pythonAbi,
+          pythonTool: identity.pythonTool,
+          platform: identity.platform,
+          ...(identity.baseEnvironment === undefined
+            ? {}
+            : { baseEnvironment: identity.baseEnvironment }),
+        }),
   });
 
   checks.push({

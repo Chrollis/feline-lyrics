@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict';
 import {
   existsSync,
+  mkdtempSync,
   mkdirSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
   statSync,
   writeFileSync,
 } from 'node:fs';
@@ -12,14 +16,18 @@ import { test } from 'vitest';
 import {
   buildUvEnv,
   createVenv,
+  DEFAULT_MIRRORS,
   downloadUv,
+  installUvTool,
   installPackages,
   MIN_DOWNLOAD_BYTES,
   runUv,
+  syncFrozenProject,
   TARGETS,
   ToolchainError,
   uvArchivePath,
   uvEnv,
+  UV_VERSION,
   withTempDir,
 } from '../../out/index.js';
 
@@ -63,6 +71,317 @@ function zipResponse(base64) {
     headers: { 'content-length': String(bytes.byteLength) },
   });
 }
+
+function seedUv(root, version) {
+  const directory = join(root, 'tools', 'uv', `uv-${version}`);
+  mkdirSync(directory, { recursive: true });
+  writeFileSync(join(directory, target.uvExeName), '');
+}
+
+function stagingEntries(directory) {
+  try {
+    return readdirSync(directory).filter((entry) =>
+      entry.startsWith('.felyrics-stage-'),
+    );
+  } catch (error) {
+    if (error.code === 'ENOENT') {
+      return [];
+    }
+
+    throw error;
+  }
+}
+
+test('installs uv into an immutable version directory', async () => {
+  await withRoot(async (ctx) => {
+    const installed = await installUvTool({
+      paths: ctx.paths,
+      target,
+      fetchImpl: async () => zipResponse(ZIP_WITH_UV),
+      readVersion: async () => '0.13.8',
+    });
+    const toolsRoot = join(ctx.paths.backendRoot, 'tools', 'uv');
+
+    assert.equal(installed.id, 'uv-0.13.8');
+    assert.equal(installed.root, join(toolsRoot, 'uv-0.13.8'));
+    assert.equal(installed.uvExe, join(installed.root, target.uvExeName));
+    assert.equal(installed.version, '0.13.8');
+    assert.equal(existsSync(installed.uvExe), true);
+    assert.deepEqual(stagingEntries(toolsRoot), []);
+  });
+});
+
+test('does not reuse an older immutable uv when the pinned version is missing', async () => {
+  await withRoot(async (ctx) => {
+    seedUv(ctx.paths.backendRoot, '0.13.7');
+    let downloads = 0;
+
+    const installed = await installUvTool({
+      paths: ctx.paths,
+      target,
+      fetchImpl: async () => {
+        downloads += 1;
+        return zipResponse(ZIP_WITH_UV);
+      },
+      readVersion: async (exe) =>
+        exe.includes('uv-0.13.7') ? '0.13.7' : UV_VERSION,
+    });
+
+    assert.equal(downloads, 1);
+    assert.equal(installed.id, `uv-${UV_VERSION}`);
+    assert.equal(
+      existsSync(
+        join(
+          ctx.paths.backendRoot,
+          'tools',
+          'uv',
+          'uv-0.13.7',
+          target.uvExeName,
+        ),
+      ),
+      true,
+    );
+  });
+});
+
+test('reuses only the pinned uv when several immutable versions exist', async () => {
+  await withRoot(async (ctx) => {
+    seedUv(ctx.paths.backendRoot, '0.13.7');
+    seedUv(ctx.paths.backendRoot, UV_VERSION);
+    let downloads = 0;
+
+    const options = {
+      paths: ctx.paths,
+      target,
+      fetchImpl: async () => {
+        downloads += 1;
+        return zipResponse(ZIP_WITH_UV);
+      },
+      readVersion: async (exe) =>
+        exe.includes('uv-0.13.7') ? '0.13.7' : UV_VERSION,
+    };
+    const installed = await installUvTool(options);
+    const reused = await installUvTool(options);
+
+    assert.equal(downloads, 0);
+    assert.equal(installed.id, `uv-${UV_VERSION}`);
+    assert.equal(installed.version, UV_VERSION);
+    assert.deepEqual(reused, installed);
+    assert.deepEqual(
+      stagingEntries(join(ctx.paths.backendRoot, 'tools', 'uv')),
+      [],
+    );
+  });
+});
+
+test('runs the verified frozen sync command against the candidate venv', async () => {
+  const tempDir = mkdtempSync(join(tmpdir(), 'felyrics-sync-'));
+  const seen = [];
+
+  try {
+    await syncFrozenProject({
+      uvExe: 'C:\\tools\\uv.exe',
+      projectDir: 'C:\\project',
+      targetPython: 'C:\\candidate\\venv\\Scripts\\python.exe',
+      venvDir: 'C:\\candidate\\venv',
+      tempDir,
+      env: { KEEP: 'yes', VIRTUAL_ENV: 'wrong' },
+      run: async (file, args, options) => {
+        seen.push({ file, args, options });
+
+        if (args[0] === 'export') {
+          writeFileSync(args.at(-1)!, 'hashes==1 --hash=sha256:abc\n');
+        } else {
+          assert.match(readFileSync(args.at(-1)!, 'utf8'), /--hash=/);
+        }
+
+        return { status: 0, stdout: '', stderr: '' };
+      },
+    });
+  } finally {
+    rmSync(tempDir, { recursive: true, force: true });
+  }
+
+  assert.equal(seen.length, 2);
+  assert.equal(seen[0].file, 'C:\\tools\\uv.exe');
+  assert.deepEqual(seen[0].args.slice(0, -1), [
+    'export',
+    '--frozen',
+    '--no-header',
+    '--format',
+    'requirements.txt',
+    '--no-emit-project',
+    '--project',
+    'C:\\project',
+    '-o',
+  ]);
+  assert.equal(seen[0].options.env.VIRTUAL_ENV, 'C:\\candidate\\venv');
+  assert.equal(seen[0].options.env.KEEP, 'yes');
+  assert.equal(seen[0].options.env.TEMP, tempDir);
+  assert.deepEqual(seen[1].args, [
+    'pip',
+    'install',
+    '--python',
+    'C:\\candidate\\venv\\Scripts\\python.exe',
+    '--require-hashes',
+    '--no-deps',
+    '--index-url',
+    DEFAULT_MIRRORS.packages[0],
+    '-r',
+    seen[0].args.at(-1),
+  ]);
+  assert.equal(seen[1].options.env.TEMP, tempDir);
+  assert.equal(seen[1].options.env.TMP, tempDir);
+  assert.equal(seen[1].options.env.TMPDIR, tempDir);
+});
+
+test('frozen sync falls back through explicit package indexes in order', async () => {
+  const indexes = [];
+  const tempDir = mkdtempSync(join(tmpdir(), 'felyrics-sync-'));
+
+  try {
+    await syncFrozenProject({
+      uvExe: 'uv.exe',
+      projectDir: 'project',
+      targetPython: 'venv\\Scripts\\python.exe',
+      venvDir: 'venv',
+      tempDir,
+      indexes: ['https://one.example/simple', 'https://two.example/simple'],
+      run: async (_file, args, options) => {
+        if (args[0] === 'export') {
+          writeFileSync(args.at(-1)!, 'hashes==1 --hash=sha256:abc\n');
+          return { status: 0, stdout: '', stderr: '' };
+        }
+
+        indexes.push(options.env.UV_DEFAULT_INDEX);
+
+        return options.env.UV_DEFAULT_INDEX?.includes('one.example')
+          ? { status: 1, stdout: '', stderr: 'first failed' }
+          : { status: 0, stdout: '', stderr: '' };
+      },
+    });
+  } finally {
+    rmSync(tempDir, { recursive: true, force: true });
+  }
+
+  assert.deepEqual(indexes, [
+    'https://one.example/simple',
+    'https://two.example/simple',
+  ]);
+});
+
+test('frozen sync preserves the last failure and never substitutes an empty source list', async () => {
+  let failedCalls = 0;
+  const tempDir = mkdtempSync(join(tmpdir(), 'felyrics-sync-'));
+
+  try {
+    await assert.rejects(
+      syncFrozenProject({
+        uvExe: 'uv.exe',
+        projectDir: 'project',
+        targetPython: 'venv\\Scripts\\python.exe',
+        venvDir: 'venv',
+        tempDir,
+        indexes: ['https://one.example/simple', 'https://two.example/simple'],
+        run: async (_file, args) => {
+          if (args[0] === 'export') {
+            writeFileSync(args.at(-1)!, 'hashes==1 --hash=sha256:abc\n');
+            return { status: 0, stdout: '', stderr: '' };
+          }
+
+          failedCalls += 1;
+          return {
+            status: 2,
+            stdout: '',
+            stderr: failedCalls === 1 ? 'first failure' : 'last failure',
+          };
+        },
+      }),
+      (error) =>
+        error.code === 'uv/packages-failed' &&
+        error.message.includes('last failure'),
+    );
+  } finally {
+    rmSync(tempDir, { recursive: true, force: true });
+  }
+  assert.equal(failedCalls, 2);
+
+  let calls = 0;
+
+  await assert.rejects(
+    syncFrozenProject({
+      uvExe: 'uv.exe',
+      projectDir: 'project',
+      targetPython: 'venv\\Scripts\\python.exe',
+      venvDir: 'venv',
+      tempDir: join(tmpdir(), 'felyrics-empty-sync'),
+      indexes: [],
+      run: async () => {
+        calls += 1;
+        return { status: 0, stdout: '', stderr: '' };
+      },
+    }),
+    (error) => error.code === 'uv/packages-failed',
+  );
+  assert.equal(calls, 0);
+});
+
+test('a partial uv extraction leaves no visible version directory', async () => {
+  await withRoot(async (ctx) => {
+    await assert.rejects(
+      installUvTool({
+        paths: ctx.paths,
+        target,
+        fetchImpl: async () => zipResponse(ZIP_WITHOUT_UV),
+        readVersion: async () => '0.13.8',
+      }),
+      (error) => error.code === 'uv/missing-binary',
+    );
+
+    const toolsRoot = join(ctx.paths.backendRoot, 'tools', 'uv');
+    assert.deepEqual(readdirSync(toolsRoot), []);
+    assert.deepEqual(stagingEntries(toolsRoot), []);
+  });
+});
+
+test('a bad uv version leaves no visible version directory', async () => {
+  await withRoot(async (ctx) => {
+    await assert.rejects(
+      installUvTool({
+        paths: ctx.paths,
+        target,
+        fetchImpl: async () => zipResponse(ZIP_WITH_UV),
+        readVersion: async () => 'bad version',
+      }),
+      (error) => error.code === 'uv/install-failed',
+    );
+
+    const toolsRoot = join(ctx.paths.backendRoot, 'tools', 'uv');
+    assert.deepEqual(readdirSync(toolsRoot), []);
+    assert.deepEqual(stagingEntries(toolsRoot), []);
+  });
+});
+
+test('a failed uv commit leaves no visible version directory', async () => {
+  await withRoot(async (ctx) => {
+    await assert.rejects(
+      installUvTool({
+        paths: ctx.paths,
+        target,
+        fetchImpl: async () => zipResponse(ZIP_WITH_UV),
+        readVersion: async () => '0.13.8',
+        commitDirectory: async () => {
+          throw new Error('commit failed');
+        },
+      }),
+      /commit failed/,
+    );
+
+    const toolsRoot = join(ctx.paths.backendRoot, 'tools', 'uv');
+    assert.deepEqual(readdirSync(toolsRoot), []);
+    assert.deepEqual(stagingEntries(toolsRoot), []);
+  });
+});
 
 test('points uv at the backend, the shared cache and the mirrors', () => {
   const root = join(tmpdir(), 'felyrics-uv-env');
@@ -158,10 +477,7 @@ test('reports the last index when every package index fails', async () => {
     const urls = [];
 
     const uvExe = await downloadUv(ctx, target, {
-      sources: [
-        'https://one.invalid/{asset}',
-        'https://two.invalid/{asset}',
-      ],
+      sources: ['https://one.invalid/{asset}', 'https://two.invalid/{asset}'],
       fetchImpl: async (url) => {
         urls.push(String(url));
 
