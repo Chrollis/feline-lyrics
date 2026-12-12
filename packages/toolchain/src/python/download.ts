@@ -1,9 +1,6 @@
-import { mkdir, open, rename, rm, type FileHandle } from 'node:fs/promises';
-import { dirname } from 'node:path';
+import { open, type FileHandle } from 'node:fs/promises';
 import { ToolchainError } from '../errors.js';
-
-/** Removes a partial file. The caller swallows whatever it throws. */
-export type RemovePartial = (path: string) => Promise<void>;
+import { commitStaged } from '../process/staging.js';
 
 export interface DownloadOptions {
   readonly url: string;
@@ -21,8 +18,6 @@ export interface DownloadOptions {
   /** Milliseconds to wait before the next attempt, given the failed attempt. */
   readonly retryDelay?: (attempt: number) => number;
   readonly onProgress?: (received: number, total: number | null) => void;
-  /** Replaces the partial-file cleanup; a seam for tests. */
-  readonly removePartial?: RemovePartial;
   /**
    * Cancels the download, including one already streaming. A cancel is not a
    * failure to retry: the loop stops on the first attempt that sees it aborted.
@@ -105,8 +100,6 @@ async function sleepUnlessAborted(
   }
 }
 
-const defaultRemovePartial: RemovePartial = (path) => rm(path, { force: true });
-
 /**
  * The part of a URL a log may keep: scheme, host and path, never the query.
  * A presigned link carries its credentials there, and these contexts end up
@@ -182,146 +175,144 @@ interface AttemptOptions {
 }
 
 async function attemptDownload(options: AttemptOptions): Promise<number> {
-  const part = `${options.dest}.part`;
-  const stallError = new Error('download stalled');
-  const controller = new AbortController();
-  let stallTimer: NodeJS.Timeout | undefined;
-  let rejectStall: ((error: Error) => void) | undefined;
+  return commitStaged(options.dest, 'replace-file', async (staging) => {
+    const stallError = new Error('download stalled');
+    const controller = new AbortController();
+    let stallTimer: NodeJS.Timeout | undefined;
+    let rejectStall: ((error: Error) => void) | undefined;
 
-  // The caller's cancellation reaches this attempt through the same signal the
-  // stall timer aborts, so every wait below stops for either reason.
-  const forwardAbort = () => {
-    controller.abort(options.signal?.reason);
-  };
-  options.signal?.addEventListener('abort', forwardAbort, { once: true });
-  if (options.signal?.aborted) {
-    forwardAbort();
-  }
-
-  // Races every wait below, so a stall stops the attempt even when the
-  // transport ignores the abort signal.
-  const stall = new Promise<never>((_, reject) => {
-    rejectStall = reject;
-  });
-  stall.catch(() => {}); // a rejection after the race is decided must not be unhandled
-
-  // The caller's cancel needs its own race: a transport that never ends its
-  // body parks the loop inside `reader.read()`, where no check of ours can run
-  // until the idle timer fires.
-  let stopOnAbort: (() => void) | undefined;
-  const aborted = new Promise<never>((_, reject) => {
-    stopOnAbort = () => {
-      const reason = options.signal?.reason;
-
-      reject(reason instanceof Error ? reason : new Error('cancelled'));
+    // The caller's cancellation reaches this attempt through the same signal the
+    // stall timer aborts, so every wait below stops for either reason.
+    const forwardAbort = () => {
+      controller.abort(options.signal?.reason);
     };
-    if (options.signal?.aborted === true) {
-      stopOnAbort();
-    } else {
-      options.signal?.addEventListener('abort', stopOnAbort, { once: true });
+    options.signal?.addEventListener('abort', forwardAbort, { once: true });
+    if (options.signal?.aborted) {
+      forwardAbort();
     }
-  });
-  aborted.catch(() => {});
 
-  const armStallTimer = () => {
-    clearTimeout(stallTimer);
-    if (options.idleMs > 0) {
-      stallTimer = setTimeout(() => {
-        controller.abort(stallError);
-        rejectStall?.(stallError);
-      }, options.idleMs);
-    }
-  };
+    // Races every wait below, so a stall stops the attempt even when the
+    // transport ignores the abort signal.
+    const stall = new Promise<never>((_, reject) => {
+      rejectStall = reject;
+    });
+    stall.catch(() => {}); // a rejection after the race is decided must not be unhandled
 
-  let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
-  let handle: FileHandle | undefined;
+    // The caller's cancel needs its own race: a transport that never ends its
+    // body parks the loop inside `reader.read()`, where no check of ours can run
+    // until the idle timer fires.
+    let stopOnAbort: (() => void) | undefined;
+    const aborted = new Promise<never>((_, reject) => {
+      stopOnAbort = () => {
+        const reason = options.signal?.reason;
 
-  try {
-    armStallTimer();
-    const response = await Promise.race([
-      fetchOnce(options.fetchImpl, options.url, controller.signal),
-      stall,
-    ]);
-
-    if (!response.ok) {
-      const message = `HTTP ${response.status} for ${publicUrl(options.url)}`;
-      if (response.status === 429 || response.status >= 500) {
-        throw new RetryableError(message, { status: response.status });
+        reject(reason instanceof Error ? reason : new Error('cancelled'));
+      };
+      if (options.signal?.aborted === true) {
+        stopOnAbort();
+      } else {
+        options.signal?.addEventListener('abort', stopOnAbort, { once: true });
       }
-      throw new DownloadFailure(message, { status: response.status });
-    }
+    });
+    aborted.catch(() => {});
 
-    if (!response.body) {
-      throw new DownloadFailure(
-        `empty response body for ${publicUrl(options.url)}`,
-      );
-    }
+    const armStallTimer = () => {
+      clearTimeout(stallTimer);
+      if (options.idleMs > 0) {
+        stallTimer = setTimeout(() => {
+          controller.abort(stallError);
+          rejectStall?.(stallError);
+        }, options.idleMs);
+      }
+    };
 
-    const total = Number(response.headers.get('content-length')) || 0;
-    handle = await open(part, 'w');
-    reader = response.body.getReader();
-    let received = 0;
+    let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+    let handle: FileHandle | undefined;
 
-    for (;;) {
-      const { done, value } = await Promise.race([
-        reader.read(),
+    try {
+      armStallTimer();
+      const response = await Promise.race([
+        fetchOnce(options.fetchImpl, options.url, controller.signal),
         stall,
-        aborted,
       ]);
-      // A transport may ignore the abort and keep handing out bytes. This check
-      // is the only thing that stops the loop, and it runs before the write so a
-      // cancelled download never writes another chunk. The rename below has its
-      // own check: closing the handle is an await, and a cancel can land there.
+
+      if (!response.ok) {
+        const message = `HTTP ${response.status} for ${publicUrl(options.url)}`;
+        if (response.status === 429 || response.status >= 500) {
+          throw new RetryableError(message, { status: response.status });
+        }
+        throw new DownloadFailure(message, { status: response.status });
+      }
+
+      if (!response.body) {
+        throw new DownloadFailure(
+          `empty response body for ${publicUrl(options.url)}`,
+        );
+      }
+
+      const total = Number(response.headers.get('content-length')) || 0;
+      handle = await open(staging, 'w');
+      reader = response.body.getReader();
+      let received = 0;
+
+      for (;;) {
+        const { done, value } = await Promise.race([
+          reader.read(),
+          stall,
+          aborted,
+        ]);
+        // A transport may ignore the abort and keep handing out bytes. This
+        // check is the only thing that stops the loop, before another write.
+        if (options.signal?.aborted) {
+          throw cancelled(options.signal, options.url);
+        }
+        if (done) {
+          break;
+        }
+        armStallTimer();
+        received += value.byteLength;
+        await handle.write(value);
+        options.onProgress?.(received, total > 0 ? total : null);
+      }
+
+      if (total > 0 && received !== total) {
+        throw new RetryableError(
+          `truncated download: received ${received} of ${total} bytes`,
+        );
+      }
+      if (total === 0 && received < options.minBytes) {
+        throw new RetryableError(
+          `truncated download: received ${received} bytes, below the ${options.minBytes}-byte floor`,
+        );
+      }
+
+      // Windows cannot rename a file that is still open.
+      await handle.close();
+      handle = undefined;
+
+      // `close()` is an await, so a cancel can land after the loop's last check
+      // and before this build callback resolves for the commit.
       if (options.signal?.aborted) {
         throw cancelled(options.signal, options.url);
       }
-      if (done) {
-        break;
+
+      return received;
+    } catch (error) {
+      if (error === stallError) {
+        throw new RetryableError('download stalled');
       }
-      armStallTimer();
-      received += value.byteLength;
-      await handle.write(value);
-      options.onProgress?.(received, total > 0 ? total : null);
+      throw error;
+    } finally {
+      clearTimeout(stallTimer);
+      options.signal?.removeEventListener('abort', forwardAbort);
+      if (stopOnAbort !== undefined) {
+        options.signal?.removeEventListener('abort', stopOnAbort);
+      }
+      await reader?.cancel().catch(() => {});
+      // A close failure here would replace the error on its way out.
+      await handle?.close().catch(() => {});
     }
-
-    if (total > 0 && received !== total) {
-      throw new RetryableError(
-        `truncated download: received ${received} of ${total} bytes`,
-      );
-    }
-    if (total === 0 && received < options.minBytes) {
-      throw new RetryableError(
-        `truncated download: received ${received} bytes, below the ${options.minBytes}-byte floor`,
-      );
-    }
-
-    // Windows cannot rename a file that is still open.
-    await handle.close();
-    handle = undefined;
-
-    // `close()` is an await, so a cancel can land inside it -- after the loop's
-    // last check and before the bytes become the real file.
-    if (options.signal?.aborted) {
-      throw cancelled(options.signal, options.url);
-    }
-
-    await rename(part, options.dest);
-    return received;
-  } catch (error) {
-    if (error === stallError) {
-      throw new RetryableError('download stalled');
-    }
-    throw error;
-  } finally {
-    clearTimeout(stallTimer);
-    options.signal?.removeEventListener('abort', forwardAbort);
-    if (stopOnAbort !== undefined) {
-      options.signal?.removeEventListener('abort', stopOnAbort);
-    }
-    await reader?.cancel().catch(() => {});
-    // A close failure here would replace the error on its way out.
-    await handle?.close().catch(() => {});
-  }
+  });
 }
 
 /**
@@ -355,17 +346,12 @@ export async function download(options: DownloadOptions): Promise<number> {
     idleMs = DEFAULT_IDLE_MS,
     retryDelay = defaultRetryDelay,
     onProgress,
-    removePartial = defaultRemovePartial,
     signal,
   } = options;
 
   if (attempts < 1) {
     throw new Error('attempts must be at least 1');
   }
-
-  await mkdir(dirname(dest), { recursive: true });
-
-  const part = `${dest}.part`;
 
   // The loop is the only exit: it returns the size or throws. A `for (;;)`
   // keeps that true without a trailing throw nobody can reach.
@@ -385,10 +371,6 @@ export async function download(options: DownloadOptions): Promise<number> {
         signal,
       });
     } catch (error) {
-      // Cleanup is a courtesy. If it fails, the caller must still see the
-      // download failure that caused it.
-      await removePartial(part).catch(() => {});
-
       // A cancellation is a decision, not a hiccup: retrying it would ignore the
       // caller for two more backoffs, and the stall message would be a lie.
       if (signal?.aborted) {

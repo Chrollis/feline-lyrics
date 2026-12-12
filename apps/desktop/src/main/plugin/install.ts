@@ -1,9 +1,9 @@
-import { cp, mkdir, rename, rm, stat } from 'node:fs/promises';
-import { basename, join } from 'node:path';
-import { randomUUID } from 'node:crypto';
+import { cp, stat } from 'node:fs/promises';
+import { basename, join, resolve } from 'node:path';
 
 import { BackendError } from '@felyrics/plugin-lifecycle';
 import { loadManifest, type PluginManifest } from '@felyrics/plugin-manifest';
+import { commitStaged } from '@felyrics/toolchain';
 
 export interface InstallDeps {
   readonly load?: typeof loadManifest;
@@ -28,6 +28,17 @@ async function exists(path: string): Promise<boolean> {
 
     throw error;
   }
+}
+
+function isTargetExistsError(error: unknown, target: string): boolean {
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    'code' in error &&
+    error.code === 'EEXIST' &&
+    'path' in error &&
+    error.path === target
+  );
 }
 
 /**
@@ -65,6 +76,7 @@ export async function installPluginDirectory(
   }
 
   const target = join(pluginsRoot, manifest.id);
+  const resolvedTarget = resolve(target);
 
   if (await exists(target)) {
     throw new BackendError(
@@ -73,15 +85,18 @@ export async function installPluginDirectory(
     );
   }
 
-  await mkdir(pluginsRoot, { recursive: true });
-
-  const staging = `${target}.installing-${randomUUID().slice(0, 8)}`;
-
   try {
-    await copy(source, staging, { recursive: true });
-    await rename(staging, target);
+    await commitStaged(target, 'create-directory', async (staging) =>
+      copy(source, staging, { recursive: true }),
+    );
   } catch (error) {
-    await rm(staging, { recursive: true, force: true });
+    if (isTargetExistsError(error, resolvedTarget)) {
+      throw new BackendError(
+        'core/backend-failed',
+        `${manifest.id} is already installed at ${target}`,
+      );
+    }
+
     throw error;
   }
 

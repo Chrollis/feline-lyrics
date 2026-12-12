@@ -3,6 +3,7 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { isAbsolute, join, resolve, sep, win32 } from 'node:path';
 
 import { ToolchainError } from '../errors.js';
+import { commitStaged } from '../process/staging.js';
 
 /**
  * The user's writable roots, as written in `settings.json`. Every field is
@@ -316,10 +317,12 @@ export async function ensureSettingsFile(path: string): Promise<void> {
   const parsed = await readSettings(path);
 
   if (parsed === null) {
-    await writeFile(
-      path,
-      `${JSON.stringify(nullSettings(), null, 2)}\n`,
-      'utf8',
+    await commitStaged(path, 'replace-file', async (staging) =>
+      writeFile(
+        staging,
+        `${JSON.stringify(nullSettings(), null, 2)}\n`,
+        'utf8',
+      ),
     );
     return;
   }
@@ -342,5 +345,7 @@ export async function ensureSettingsFile(path: string): Promise<void> {
     }
   }
 
-  await writeFile(path, `${JSON.stringify(complete, null, 2)}\n`, 'utf8');
+  await commitStaged(path, 'replace-file', async (staging) =>
+    writeFile(staging, `${JSON.stringify(complete, null, 2)}\n`, 'utf8'),
+  );
 }

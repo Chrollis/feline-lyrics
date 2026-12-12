@@ -1,7 +1,8 @@
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 
 import type { BackendPaths } from '../layout/paths.js';
+import { commitStaged } from '../process/staging.js';
 
 /**
  * The file name is ours, not pip's: the venv's site-packages is emptied on every
@@ -18,15 +19,16 @@ export const PTH_FILENAME = 'felyrics.pth';
  * The paths are absolute because the venv outlives the working directory that
  * created it.
  */
-export function writePth(
+export async function writePth(
   backend: BackendPaths,
   importPaths: readonly string[],
-): string {
+): Promise<string> {
   const file = join(backend.sitePackages, PTH_FILENAME);
   const lines = importPaths.map((directory) => resolve(directory));
 
-  mkdirSync(backend.sitePackages, { recursive: true });
-  writeFileSync(file, `${lines.join('\n')}\n`, 'utf8');
+  await commitStaged(file, 'replace-file', async (staging) =>
+    writeFile(staging, `${lines.join('\n')}\n`, 'utf8'),
+  );
 
   return file;
 }

@@ -1,8 +1,8 @@
 import { existsSync } from 'node:fs';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import { dirname } from 'node:path';
+import { readFile, writeFile } from 'node:fs/promises';
 
 import type { BackendPaths } from '../layout/paths.js';
+import { commitStaged } from '../process/staging.js';
 
 /**
  * What a completed provisioning run leaves behind. Written last, so a partial
@@ -94,17 +94,14 @@ export async function isReady(
 }
 
 /**
- * The commit point. A direct write is enough: if it is cut short, the marker
- * is unreadable and the next run provisions again, which is the safe failure.
+ * The commit point. The marker is published with one rename after its complete
+ * body has been written.
  */
 export async function writeReadyMarker(
   paths: BackendPaths,
   marker: ReadyMarker,
 ): Promise<void> {
-  await mkdir(dirname(paths.readyMarker), { recursive: true });
-  await writeFile(
-    paths.readyMarker,
-    `${JSON.stringify(marker, null, 2)}\n`,
-    'utf8',
+  await commitStaged(paths.readyMarker, 'replace-file', async (staging) =>
+    writeFile(staging, `${JSON.stringify(marker, null, 2)}\n`, 'utf8'),
   );
 }

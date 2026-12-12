@@ -1,7 +1,7 @@
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import { dirname } from 'node:path';
+import { readFile, writeFile } from 'node:fs/promises';
 
 import {
+  commitStaged,
   mirrorConfigDocument,
   mirrorConfigPath,
   parseMirrorConfig,
@@ -31,8 +31,9 @@ export async function loadOrCreateMirrorConfig(
       throw error;
     }
 
-    await mkdir(dirname(path), { recursive: true });
-    await writeFile(path, mirrorConfigDocument(), 'utf8');
+    await commitStaged(path, 'replace-file', async (staging) =>
+      writeFile(staging, mirrorConfigDocument(), 'utf8'),
+    );
 
     return resolveMirrorConfig();
   }

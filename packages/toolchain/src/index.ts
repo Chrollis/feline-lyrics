@@ -111,6 +111,11 @@ export {
   type ZipEntry,
 } from './process/zip.js';
 export {
+  commitStaged,
+  stagingSibling,
+  type CommitStagedMode,
+} from './process/staging.js';
+export {
   isReady,
   markerMatches,
   readReadyMarker,

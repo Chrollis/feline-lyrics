@@ -130,7 +130,7 @@ export async function provisionPluginEnvironment(
         : { indexes: options.mirrors.packages }),
     });
 
-    writePth(paths, options.importPaths);
+    await writePth(paths, options.importPaths);
     await writeReadyMarker(paths, expected);
   } catch (error) {
     // The venv itself is worth keeping: `--clear` replaces it next time, and

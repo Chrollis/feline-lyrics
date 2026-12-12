@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
-import { readFile, writeFile } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
+import { readFile, readdir, writeFile } from 'node:fs/promises';
+import { dirname, join, resolve } from 'node:path';
 import { test } from 'vitest';
 
 import {
@@ -45,6 +45,15 @@ async function withSettingsFile(initial, fn) {
 
     return await fn(file);
   });
+}
+
+async function assertNoStagingResidue(file) {
+  const entries = await readdir(dirname(file));
+
+  assert.deepEqual(
+    entries.filter((entry) => entry.startsWith('.felyrics-stage-')),
+    [],
+  );
 }
 
 test('development defaults hang off the checkout', () => {
@@ -97,6 +106,7 @@ test('accepts a UTF-8 BOM before the JSON', async () => {
       assert.equal(saved.backendRoot, null);
       assert.equal(saved.tempDir, null);
       assert.equal(saved.userPluginsRoot, null);
+      await assertNoStagingResidue(file);
     },
   );
 });
@@ -108,6 +118,7 @@ test('creates a null-filled settings file when missing', async () => {
       await readFile(file, 'utf8'),
       '{\n  "backendRoot": null,\n  "cacheDir": null,\n  "tempDir": null,\n  "userPluginsRoot": null\n}\n',
     );
+    await assertNoStagingResidue(file);
   });
 
   const backendRoot = resolve('existing-backend');
@@ -131,6 +142,20 @@ test('creates a null-filled settings file when missing', async () => {
         'tempDir',
         'userPluginsRoot',
       ]);
+      assert.equal(
+        await readFile(file, 'utf8'),
+        `${JSON.stringify(
+          {
+            backendRoot,
+            cacheDir,
+            tempDir: null,
+            userPluginsRoot: null,
+          },
+          null,
+          2,
+        )}\n`,
+      );
+      await assertNoStagingResidue(file);
     },
   );
 });
@@ -154,6 +179,7 @@ test('does not rewrite an all-null file', async () => {
   await withSettingsFile(source, async (file) => {
     await ensureSettingsFile(file);
     assert.equal(await readFile(file, 'utf8'), source);
+    await assertNoStagingResidue(file);
   });
 });
 
@@ -171,7 +197,8 @@ test('leaves an invalid file unchanged and throws', async () => {
 
         return true;
       });
-      assert.equal(await readFile(file, 'utf8'), text);
+      assert.deepEqual(await readFile(file), Buffer.from(text));
+      await assertNoStagingResidue(file);
     });
   }
 });

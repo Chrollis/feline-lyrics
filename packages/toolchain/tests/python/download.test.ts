@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
-import { stat } from 'node:fs/promises';
-import { join } from 'node:path';
+import { readFile, readdir, stat, writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 import { test } from 'vitest';
 import { download, withTempDir } from '../../out/index.js';
 
@@ -9,6 +9,30 @@ function respondWith(bytes, { contentLength = bytes.length } = {}) {
     contentLength === null ? {} : { 'content-length': String(contentLength) };
 
   return new Response(bytes, { headers });
+}
+
+async function assertNoStagingResidue(dest) {
+  let entries: string[];
+
+  try {
+    entries = await readdir(dirname(dest));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+      return;
+    }
+
+    throw error;
+  }
+
+  assert.deepEqual(
+    entries.filter((entry) => entry.startsWith('.felyrics-stage-')),
+    [],
+  );
+}
+
+async function assertNoDestinationOrStaging(dest) {
+  await assert.rejects(stat(dest));
+  await assertNoStagingResidue(dest);
 }
 
 test('rejects a cancelled download without retrying it', async () => {
@@ -41,8 +65,7 @@ test('rejects a cancelled download without retrying it', async () => {
 
     // A cancellation is a decision, not a stall: nothing is even requested.
     assert.equal(calls, 0);
-    await assert.rejects(stat(dest));
-    await assert.rejects(stat(`${dest}.part`));
+    await assertNoDestinationOrStaging(dest);
   });
 });
 
@@ -82,6 +105,8 @@ test('keeps the query string out of the url it reports', async () => {
         return true;
       },
     );
+
+    await assertNoDestinationOrStaging(dest);
   });
 });
 
@@ -129,8 +154,7 @@ test('stops even when the transport ignores the abort', async () => {
     // The stall timer is 5 s, so a run that took longer than 1 s means the loop
     // only stopped because of the timer, not because of the caller.
     assert.ok(Date.now() - started < 1_000, `took ${Date.now() - started} ms`);
-    await assert.rejects(stat(dest));
-    await assert.rejects(stat(`${dest}.part`));
+    await assertNoDestinationOrStaging(dest);
   });
 });
 
@@ -190,12 +214,11 @@ test('does not rename the file when the cancel lands while it closes', async () 
 
     // Two reads after the body: `done`, then the one that refuses the rename.
     assert.ok(afterBody >= 2, `aborted was read ${afterBody} times`);
-    await assert.rejects(stat(dest));
-    await assert.rejects(stat(`${dest}.part`));
+    await assertNoDestinationOrStaging(dest);
   });
 });
 
-test('rejects a body shorter than content-length and removes the partial file', async () => {
+test('rejects a body shorter than content-length and removes staging', async () => {
   await withTempDir('felyrics-download-', async (dir) => {
     const dest = join(dir, 'runtime.tar.gz');
 
@@ -211,8 +234,7 @@ test('rejects a body shorter than content-length and removes the partial file', 
       /truncated download/,
     );
 
-    await assert.rejects(stat(dest));
-    await assert.rejects(stat(`${dest}.part`));
+    await assertNoDestinationOrStaging(dest);
 
     await assert.rejects(
       download({
@@ -225,6 +247,7 @@ test('rejects a body shorter than content-length and removes the partial file', 
       }),
       /below the 64-byte floor/,
     );
+    await assertNoDestinationOrStaging(dest);
   });
 });
 
@@ -262,6 +285,7 @@ test('aborts and reports a stall when no bytes arrive', async () => {
         return true;
       },
     );
+    await assertNoDestinationOrStaging(dest);
   });
 });
 
@@ -286,10 +310,70 @@ test('does not retry a 404', async () => {
       },
     );
     assert.equal(calls, 1);
+    await assertNoDestinationOrStaging(dest);
   });
 });
 
-test('keeps the download error when cleaning up the partial file fails', async () => {
+test('preserves an existing destination until a complete replacement', async () => {
+  await withTempDir('felyrics-download-', async (dir) => {
+    const dest = join(dir, 'archive.tar.gz');
+    const previous = Buffer.from('previous file');
+    const bytes = new Uint8Array([1, 2, 3, 4]);
+
+    await writeFile(dest, previous);
+    await assert.rejects(
+      download({
+        url: 'https://example.test/a',
+        dest,
+        minBytes: 1,
+        attempts: 1,
+        fetchImpl: async () => new Response('busy', { status: 503 }),
+      }),
+      /HTTP 503/,
+    );
+    assert.deepEqual(await readFile(dest), previous);
+    await assertNoStagingResidue(dest);
+
+    let calls = 0;
+    const progress: number[][] = [];
+    const size = await download({
+      url: 'https://example.test/a',
+      dest,
+      minBytes: 1,
+      attempts: 2,
+      retryDelay: () => 1,
+      fetchImpl: async () => {
+        calls += 1;
+
+        if (calls === 1) {
+          return new Response('busy', { status: 503 });
+        }
+
+        assert.deepEqual(await readFile(dest), previous);
+
+        return new Response(
+          new ReadableStream({
+            start(controller) {
+              controller.enqueue(bytes);
+              controller.close();
+            },
+          }),
+          { headers: { 'content-length': String(bytes.byteLength) } },
+        );
+      },
+      onProgress: (received, total) => {
+        progress.push([received, total ?? 0]);
+      },
+    });
+
+    assert.equal(size, bytes.byteLength);
+    assert.deepEqual(await readFile(dest), Buffer.from(bytes));
+    assert.deepEqual(progress, [[bytes.byteLength, bytes.byteLength]]);
+    await assertNoStagingResidue(dest);
+  });
+});
+
+test('retries a failed attempt and leaves no staging residue', async () => {
   await withTempDir('felyrics-download-', async (dir) => {
     const dest = join(dir, 'archive.tar.gz');
     let calls = 0;
@@ -307,15 +391,12 @@ test('keeps the download error when cleaning up the partial file fails', async (
         fetchImpl,
         attempts: 2,
         retryDelay: () => 1,
-        removePartial: async () => {
-          throw new Error('EBUSY: resource busy or locked');
-        },
       }),
       /HTTP 503/,
     );
 
-    // The cleanup failure neither stopped the retry nor replaced the cause.
     assert.equal(calls, 2);
+    await assertNoDestinationOrStaging(dest);
   });
 });
 
@@ -341,6 +422,6 @@ test('classifies a TypeError by its cause', async () => {
       /programmer error/,
     );
     assert.equal(calls, 1);
+    await assertNoDestinationOrStaging(dest);
   });
 });
-

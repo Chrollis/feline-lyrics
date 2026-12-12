@@ -1,10 +1,16 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'vitest';
 
-import { mirrorConfigPath } from '@felyrics/toolchain';
+import { mirrorConfigDocument, mirrorConfigPath } from '@felyrics/toolchain';
 
 import { loadOrCreateMirrorConfig } from '../../../src/main/launch/mirror-config.ts';
 
@@ -18,6 +24,12 @@ async function withRoot(fn) {
   }
 }
 
+function stagingEntries(root) {
+  return readdirSync(root).filter((entry) =>
+    entry.startsWith('.felyrics-stage-'),
+  );
+}
+
 test('writes the built-in document on the first run', async () => {
   await withRoot(async (root) => {
     const mirrors = await loadOrCreateMirrorConfig(root);
@@ -27,8 +39,8 @@ test('writes the built-in document on the first run', async () => {
 
     const text = readFileSync(mirrorConfigPath(root), 'utf8');
 
-    assert.match(text, /"sources"/);
-    assert.match(text, /"python"/);
+    assert.equal(text, mirrorConfigDocument());
+    assert.deepEqual(stagingEntries(root), []);
   });
 });
 
@@ -40,11 +52,14 @@ test('reads a configuration saved with a BOM', async () => {
     const config = JSON.parse(readFileSync(path, 'utf8'));
 
     config.sources.packages = ['https://mirror.example/simple'];
-    writeFileSync(path, `\uFEFF${JSON.stringify(config)}`, 'utf8');
+    const saved = `\uFEFF${JSON.stringify(config)}`;
+    writeFileSync(path, saved, 'utf8');
 
     const mirrors = await loadOrCreateMirrorConfig(root);
 
     assert.deepEqual(mirrors.packages, ['https://mirror.example/simple']);
+    assert.equal(readFileSync(path, 'utf8'), saved);
+    assert.deepEqual(stagingEntries(root), []);
   });
 });
 
@@ -58,5 +73,6 @@ test('rejects a configuration that is not valid JSON', async () => {
       loadOrCreateMirrorConfig(root),
       (error) => error.code === 'mirrors/invalid',
     );
+    assert.deepEqual(stagingEntries(root), []);
   });
 });

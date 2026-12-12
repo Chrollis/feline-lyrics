@@ -219,7 +219,7 @@ export async function provision(
   options.signal?.throwIfAborted();
   await createVenv(ctx, installed.pythonPath);
   step('pth');
-  writePth(backend, options.importPaths);
+  await writePth(backend, options.importPaths);
   options.signal?.throwIfAborted();
   step('packages');
   await installPackages(ctx, requirements, {
