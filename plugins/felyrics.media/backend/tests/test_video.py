@@ -10,10 +10,18 @@ from unittest import mock
 
 import numpy as np
 
-from support import call, job_dirs, job_file, write_flac, write_video
+from support import (
+    call,
+    job_dirs,
+    job_file,
+    staging_dirs,
+    write_flac,
+    write_video,
+)
 from felyrics_host import runtime
+from felyrics_host.ctx import KIND_FILE, STAGING_PREFIX
 from felyrics_host.errors import ServiceError
-from felyrics_media import video
+from felyrics_media import serve, video
 
 
 class VideoTest(unittest.TestCase):
@@ -67,14 +75,16 @@ class VideoTest(unittest.TestCase):
             self.assertTrue(written.is_file())
             self.assertEqual(written.read_bytes()[:8], b"\x89PNG\r\n\x1a\n")
 
+        self.assertEqual(staging_dirs(self.cache), [])
+
     def test_the_method_writes_each_png_before_the_next_frame_arrives(self):
         # Streaming, not "collect then write": by the time the consumer asks for
-        # the second frame, the first one is already a file on disk.
+        # the second frame, the first one is already a file in staging.
         on_disk = []
 
         def dying(*args, **kwargs):
             yield video.Frame(requested=0.0, at=0.0, pixels=np.zeros((4, 6, 3), np.uint8))
-            on_disk.extend(sorted(job_dirs(self.cache, "frames")[0].rglob("*.png")))
+            on_disk.extend(sorted(staging_dirs(self.cache)[0].rglob("*.png")))
             raise RuntimeError("the decoder died")
 
         with mock.patch.object(video, "frames", dying):
@@ -82,6 +92,9 @@ class VideoTest(unittest.TestCase):
 
         self.assertEqual(response["error"]["code"], "core/internal")
         self.assertEqual(len(on_disk), 1)
+        self.assertEqual(job_dirs(self.cache, "frames"), [])
+        self.assertEqual(staging_dirs(self.cache), [])
+        self.assertEqual(serve._context._staged_jobs, {})
 
     def test_a_failed_frame_request_keeps_the_previous_stills(self):
         # A request that dies halfway is a request whose paths nobody received,
@@ -99,6 +112,35 @@ class VideoTest(unittest.TestCase):
         self.assertEqual(response["error"]["code"], "felyrics.media/decode-failed")
         self.assertEqual(sorted(job_dirs(self.cache, "frames")[0].rglob("*.png")), before)
         self.assertEqual(len(job_dirs(self.cache, "frames")), 1)
+        self.assertEqual(staging_dirs(self.cache), [])
+        self.assertEqual(serve._context._staged_jobs, {})
+
+    def test_an_empty_frame_request_publishes_nothing(self):
+        response = call(
+            "video-frames",
+            {"path": str(self.clip), "start": 5.0, "step": 0.1, "count": 2},
+        )
+
+        self.assertEqual(response["result"]["frames"], [])
+        self.assertEqual(
+            (response["result"]["width"], response["result"]["height"]), (0, 0)
+        )
+        self.assertEqual(job_dirs(self.cache, "frames"), [])
+        self.assertEqual(staging_dirs(self.cache), [])
+
+    def test_retention_ignores_another_staging_directory(self):
+        call("video-frames", {"path": str(self.clip), "count": 1})
+        bucket = self.cache / "jobs" / "felyrics.media"
+        staging = bucket / f"{STAGING_PREFIX}other"
+        staging.mkdir()
+        (staging / KIND_FILE).write_text("frames", encoding="utf-8")
+
+        response = call("video-frames", {"path": str(self.clip), "count": 1})
+
+        self.assertIn("result", response)
+        self.assertTrue(staging.is_dir())
+        self.assertEqual(len(job_dirs(self.cache, "frames")), 1)
+        self.assertEqual(staging_dirs(self.cache), [staging])
 
     def test_a_frame_request_keeps_the_decoded_audio(self):
         # The renderer can still be playing the decoded audio while the timeline

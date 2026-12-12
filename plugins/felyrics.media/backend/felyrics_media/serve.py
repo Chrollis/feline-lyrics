@@ -14,11 +14,12 @@ stdout and error shaping.
 from __future__ import annotations
 
 import math
+import re
 import shutil
 from pathlib import Path
 from typing import Any
 
-from felyrics_host.ctx import KIND_FILE, BackendContext
+from felyrics_host.ctx import KIND_FILE, STAGING_PREFIX, BackendContext
 from felyrics_host.errors import ServiceError
 
 from . import audio, image, video
@@ -56,18 +57,21 @@ def decode(params: dict[str, Any]) -> dict[str, Any]:
         rate=_optional_positive_int(params, "rate"),
         layout=_optional_text(params, "layout"),
     )
-    directory = _new_job("audio")
-    target = directory / "audio.flac"
+    staging = _new_job("audio")
+    target = staging / "audio.flac"
 
     try:
         audio.save(decoded, target)
+        directory = _context.publish_job(staging)
     except BaseException:
-        shutil.rmtree(directory, ignore_errors=True)
+        _context.discard_job(staging)
         raise
 
+    url = _context.jobUrl(directory, "audio.flac")
     _keep_only(directory, "audio")
+
     return {
-        "url": _context.jobUrl(directory, "audio.flac"),
+        "url": url,
         "sample_rate": decoded.sample_rate,
         "layout": decoded.layout,
         "channels": decoded.channels,
@@ -119,7 +123,7 @@ def video_frames(params: dict[str, Any]) -> dict[str, Any]:
 
     # Created on the first frame, so an empty batch or a decode failure leaves
     # the stills the renderer is already showing untouched.
-    directory: Path | None = None
+    staging: Path | None = None
     written = []
     image_width = 0
     image_height = 0
@@ -128,10 +132,10 @@ def video_frames(params: dict[str, Any]) -> dict[str, Any]:
         for index, shot in enumerate(
             video.frames(source, start=start, step=step, count=count, width=width)
         ):
-            if directory is None:
-                directory = _new_job("frames")
+            if staging is None:
+                staging = _new_job("frames")
 
-            target = directory / f"{index + 1:04d}.png"
+            target = staging / f"{index + 1:04d}.png"
             image_height = int(shot.pixels.shape[0])
             image_width = int(shot.pixels.shape[1])
             target.write_bytes(
@@ -142,15 +146,20 @@ def video_frames(params: dict[str, Any]) -> dict[str, Any]:
                     "index": index,
                     "requested": shot.requested,
                     "at": shot.at,
-                    "url": _context.jobUrl(directory, target.name),
+                    "file": target.name,
                 }
             )
     except BaseException:
-        if directory is not None:
-            shutil.rmtree(directory, ignore_errors=True)
+        if staging is not None:
+            _context.discard_job(staging)
         raise
 
-    if directory is not None:
+    if staging is not None:
+        directory = _context.publish_job(staging)
+
+        for entry in written:
+            entry["url"] = _context.jobUrl(directory, entry.pop("file"))
+
         _keep_only(directory, "frames")
 
     return {
@@ -252,10 +261,11 @@ def _frame_width(params: dict[str, Any]) -> int | None:
 
 
 def _new_job(kind: str) -> Path:
-    """Creates an empty job directory through the host's allocator.
+    """Creates a hidden staging job directory through the host's allocator.
 
     The host owns the layout (`<cache>/jobs/<plugin>/<job>`); the plugin only
-    names the kind. Cleanup happens in `_keep_only` once a result is complete.
+    names the kind. The caller publishes the completed directory before minting
+    URLs and cleans it up when a request fails.
     """
 
     if _context is None:
@@ -265,18 +275,24 @@ def _new_job(kind: str) -> Path:
 
 
 def _keep_only(keep: Path, kind: str) -> None:
-    """Drops every earlier job directory of this kind, once `keep` is complete.
+    """Drops every earlier published job of this kind, once `keep` is complete.
 
     Jobs live in one bucket per plugin (`<cache>/jobs/<plugin>/<job>`), so this
     iteration cannot see another plugin's results; the kind comes from the
     marker the host writes into each one, so audio and stills cannot delete each
-    other inside the same bucket. Cleanup is best effort on purpose: on Windows
-    the previous file can still be open in the renderer, and losing a leak is
-    cheaper than failing a request.
+    other inside the same bucket. Hidden staging directories are never old
+    results. Cleanup is best effort on purpose: on Windows the previous file can
+    still be open in the renderer, and losing a leak is cheaper than failing a
+    request.
     """
 
     for old in keep.parent.iterdir():
-        if old == keep or not old.is_dir():
+        if (
+            old == keep
+            or not old.is_dir()
+            or old.name.startswith(STAGING_PREFIX)
+            or re.fullmatch(r"[0-9a-f]{32}", old.name) is None
+        ):
             continue
 
         try:

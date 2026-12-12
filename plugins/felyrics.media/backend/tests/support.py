@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 from pathlib import Path
 from urllib.parse import urlparse
@@ -66,6 +67,7 @@ for directory in (HOST_BACKEND, PLUGIN_ROOT / "backend"):
         sys.path.insert(0, str(directory))
 
 from felyrics_host import server  # noqa: E402
+from felyrics_host.ctx import STAGING_PREFIX  # noqa: E402
 from felyrics_host.loader import load_plugin  # noqa: E402
 
 _loaded = None
@@ -131,7 +133,7 @@ def job_file(cache, url):
 
 
 def job_dirs(cache, kind):
-    """The job directories whose `.kind` marker names `kind`, across plugins."""
+    """The published job directories whose `.kind` marker names `kind`."""
 
     root = cache / "jobs"
 
@@ -145,10 +147,31 @@ def job_dirs(cache, kind):
             continue
 
         for entry in sorted(bucket.iterdir()):
-            if entry.is_dir() and (entry / ".kind").read_text(encoding="utf-8") == kind:
+            if (
+                entry.is_dir()
+                and re.fullmatch(r"[0-9a-f]{32}", entry.name) is not None
+                and (entry / ".kind").read_text(encoding="utf-8") == kind
+            ):
                 found.append(entry)
 
     return found
+
+
+def staging_dirs(cache):
+    """Hidden, unpublished job directories across plugins."""
+
+    root = cache / "jobs"
+
+    if not root.is_dir():
+        return []
+
+    return sorted(
+        entry
+        for bucket in root.iterdir()
+        if bucket.is_dir()
+        for entry in bucket.iterdir()
+        if entry.is_dir() and entry.name.startswith(STAGING_PREFIX)
+    )
 
 
 def write_flac(path, *, rate, layout, frames, value=1000):
